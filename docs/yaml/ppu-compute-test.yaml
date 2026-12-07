@@ -1,0 +1,80 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ppu-compute-test-1
+  namespace: default
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        test: ppu-compute
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        # Change this to the target node name
+        kubernetes.io/hostname: hyper-node-ppu-1
+      tolerations:
+      - key: node-role.t-head.cn/ppu
+        operator: Exists
+        effect: NoSchedule
+      restartPolicy: Never
+      containers:
+      - name: ppu-test
+        image: registry.example.com/your-ppu-training-image:latest
+        resources:
+          limits:
+            t-head.cn/ppu: "8"
+        command: ["/bin/bash", "-c"]
+        args:
+        - |
+          set -e
+          echo "===== TEST 1: IMEX Channel Device ====="
+          if [ ! -e /dev/alixpu-caps-imex-channels/channel0 ]; then echo "FAIL: IMEX channel device not present"; exit 1; fi
+          echo "PASS: IMEX channel device present"
+
+          echo ""
+          echo "===== TEST 2: Device Mounts ====="
+          ls -la /dev/alixpu* 2>/dev/null || true
+          ls -la /dev/alixpu-caps-imex-channels/ 2>/dev/null || true
+          if [ ! -c /dev/alixpu ]; then echo "FAIL: /dev/alixpu not found"; exit 1; fi
+          if [ ! -c /dev/alixpu_ctl ]; then echo "FAIL: /dev/alixpu_ctl not found"; exit 1; fi
+          echo "PASS: device mounts OK"
+
+          echo ""
+          echo "===== TEST 3: PyTorch CUDA Detection ====="
+          python3 -c "
+          import torch
+          print(f'PyTorch version: {torch.__version__}')
+          print(f'CUDA available: {torch.cuda.is_available()}')
+          count = torch.cuda.device_count()
+          print(f'Device count: {count}')
+          assert torch.cuda.is_available(), 'CUDA not available'
+          assert count == 8, f'Expected 8 devices, got {count}'
+          for i in range(count):
+              props = torch.cuda.get_device_properties(i)
+              print(f'  GPU {i}: {props.name}, {props.total_memory // (1024*1024)} MiB')
+          print('PASS: PyTorch detection OK')
+          "
+
+          echo ""
+          echo "===== TEST 4: Single-GPU Matmul ====="
+          python3 -c "
+          import torch, time
+          for gpu_id in range(8):
+              torch.cuda.set_device(gpu_id)
+              a = torch.randn(4096, 4096, device=f'cuda:{gpu_id}')
+              b = torch.randn(4096, 4096, device=f'cuda:{gpu_id}')
+              torch.cuda.synchronize(gpu_id)
+              t0 = time.time()
+              c = torch.mm(a, b)
+              torch.cuda.synchronize(gpu_id)
+              elapsed = time.time() - t0
+              tflops = 2 * 4096**3 / elapsed / 1e12
+              print(f'GPU {gpu_id}: matmul 4096x4096 in {elapsed*1000:.1f} ms ({tflops:.2f} TFLOPS)')
+          print('PASS: single-GPU matmul OK')
+          "
+
+          echo ""
+          echo "===== ALL TESTS PASSED ====="

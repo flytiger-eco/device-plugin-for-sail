@@ -1,0 +1,148 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: device-plugin-for-sail
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels:
+      name: device-plugin-for-sail
+  template:
+    metadata:
+      labels:
+        name: device-plugin-for-sail
+    spec:
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: t-head.cn/ppu.schedule
+                    operator: In
+                    values:
+                      - "true"
+              - matchExpressions:
+                  - key: t-head.cn/ppu_name
+                    operator: Exists
+      priorityClassName: "system-node-critical"
+      # No hostNetwork/hostPID/hostIPC: the plugin talks to the kubelet over a
+      # unix socket and to the API server over the pod network using its
+      # ServiceAccount. Host access is limited to the mounts below; the
+      # container is privileged only for SAIL device-node / driver access.
+      serviceAccountName: device-plugin-for-sail
+      containers:
+        - image: {{ include "device-plugin-for-sail.imagePrefix" . }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}
+          {{- toYaml .Values.ppuDevicePluginResource | trim | nindent 10 }}
+          name: device-plugin-for-sail-ctr
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - 'ls /var/lib/kubelet/device-plugins/*.sock 2>/dev/null | grep -qE "(ppu)"'
+            initialDelaySeconds: {{ .Values.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.livenessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.livenessProbe.failureThreshold }}
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - 'ls /var/lib/kubelet/device-plugins/*.sock 2>/dev/null | grep -qE "(ppu)"'
+            initialDelaySeconds: {{ .Values.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.readinessProbe.failureThreshold }}
+          securityContext:
+            privileged: true
+          env:
+          {{- if .Values.global.enablePreferredTopology }}
+            - name: ENABLE_PREFERRED_TOPOLOGY
+              value: "true"
+          {{- end }}
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: spec.nodeName
+            - name: NODE_RESOURCE_HEALTH_CHECK
+              value: {{ .Values.nodeResourceHealthCheck.enabled | quote }}
+            - name: NODE_RESOURCE_CHECK_INTERVAL
+              value: {{ .Values.nodeResourceHealthCheck.intervalSeconds | quote }}
+          {{- /* toString guards against --set imex.channelIDs=0, which Helm
+                 coerces to int 0; a bare `if` would treat it as falsy and
+                 silently drop the explicit channel-0 configuration. */}}
+          {{- if ne (toString .Values.imex.channelIDs) "" }}
+            - name: IMEX_CHANNEL_IDS
+              value: {{ .Values.imex.channelIDs | quote }}
+            - name: IMEX_REQUIRED
+              value: {{ .Values.imex.required | quote }}
+          {{- end }}
+          {{- if .Values.cdi.enabled }}
+            - name: ENABLE_CDI
+              value: "true"
+            - name: CDI_VENDOR
+              value: {{ .Values.cdi.vendor | quote }}
+          {{- end }}
+          {{- /* toString guards against --set resourceSuffix=0 (Helm coerces
+                 it to a falsy int, which would silently drop the suffix and
+                 make the canary clobber the production resource/vendor). */}}
+          {{- if ne (toString .Values.resourceSuffix) "" }}
+            - name: RESOURCE_SUFFIX
+              value: {{ .Values.resourceSuffix | quote }}
+          {{- end }}
+          {{- if .Values.runtimeLibraries.hostPath }}
+            - name: LD_LIBRARY_PATH
+              value: {{ .Values.runtimeLibraries.mountPath | quote }}
+          {{- end }}
+          volumeMounts:
+            # kubelet device-plugin registration sockets.
+            - name: device-plugin
+              mountPath: /var/lib/kubelet/device-plugins
+            # SAIL device nodes (/dev/alixpu*, capabilities, IMEX channels).
+            - name: dev
+              mountPath: /dev
+          {{- if .Values.cdi.enabled }}
+            # CDI spec publication directory, read by containerd.
+            - name: cdi
+              mountPath: /var/run/cdi
+          {{- end }}
+          {{- if .Values.runtimeLibraries.hostPath }}
+            # T-Head SAIL SDK runtime libraries (libhgml.so / libuki.so).
+            - name: ppu-sdk-lib
+              mountPath: {{ .Values.runtimeLibraries.mountPath }}
+              readOnly: true
+          {{- end }}
+      volumes:
+        - name: device-plugin
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+        - name: dev
+          hostPath:
+            path: /dev
+      {{- if .Values.cdi.enabled }}
+        - name: cdi
+          hostPath:
+            path: /var/run/cdi
+            type: DirectoryOrCreate
+      {{- end }}
+      {{- if .Values.runtimeLibraries.hostPath }}
+        - name: ppu-sdk-lib
+          hostPath:
+            path: {{ .Values.runtimeLibraries.hostPath }}
+            type: Directory
+      {{- end }}
+      # No /proc or /sys hostPath mounts: the driver entries the plugin reads
+      # (/proc/driver/alixpu/{capabilities,ppus}, /sys/bus/pci/devices/*/
+      # numa_node) are kernel-global and visible through the container's own
+      # procfs/sysfs; runc's proc-safety check also rejects hostPath
+      # subdirectories mounted inside /proc.
+      # Tolerate all taints so the plugin also runs on tainted/dedicated SAIL
+      # nodes (aligned with the standalone DaemonSet manifest).
+      tolerations:
+        - operator: Exists

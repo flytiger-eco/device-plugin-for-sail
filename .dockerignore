@@ -1,0 +1,18 @@
+# Keep the build context minimal and reproducible: only source, manifests and
+# module metadata are needed. The builder materializes dependencies itself with
+# `go mod vendor`, so any local vendor/ copy is deliberately excluded.
+.git
+.github
+.claude
+.e2e-test
+.idea
+.qoder
+.remember
+vendor
+dist
+dep
+base
+docs
+install
+*.md
+!README.md

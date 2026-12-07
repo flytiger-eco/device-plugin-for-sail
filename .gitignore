@@ -1,0 +1,19 @@
+.idea
+.vscode
+
+.DS_Store
+device-plugin-framework
+
+# Claude Code remember skill runtime artifacts
+.remember/
+
+# Build output and local tooling/test artifacts
+dist/
+.qoder/
+.e2e-test/
+__pycache__/
+*.pyc
+
+# Go module dependencies are not vendored in the release tree.
+# Fetch them with `go mod download` (or `go mod vendor` locally).
+vendor/

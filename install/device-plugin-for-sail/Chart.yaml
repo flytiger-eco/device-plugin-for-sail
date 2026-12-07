@@ -1,0 +1,17 @@
+apiVersion: v2
+name: device-plugin-for-sail
+description: A Kubernetes device plugin for T-Head SAIL accelerators (SAIL)
+type: application
+version: 1.0.0
+appVersion: 1.0.0
+keywords:
+  - device-plugin
+  - ppu
+  - sail
+  - gpu
+# The -0 prerelease comparator accepts distribution builds with prerelease
+# suffixes (e.g. v1.37.2-dist.1), which a plain >=1.22.0 rejects.
+kubeVersion: '>=1.22.0-0'
+maintainers:
+  - name: flytiger-eco
+    url: https://github.com/flytiger-eco

@@ -1,0 +1,61 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: device-plugin-for-sail
+  namespace: kube-system
+---
+# Least-privilege RBAC: read Nodes (local-node get/watch for IMEX labels, model
+# and health checks), emit Events. The partition-table ConfigMap is read via a
+# namespace-scoped Role below, not cluster-wide.
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: device-plugin-for-sail
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: device-plugin-for-sail
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: device-plugin-for-sail
+subjects:
+  - kind: ServiceAccount
+    name: device-plugin-for-sail
+    namespace: kube-system
+---
+# The plugin only reads the partition-table ConfigMap kube-system/ppu-topology-config
+# (preferred-allocation topology); keep that grant namespace- and name-scoped.
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: device-plugin-for-sail
+  namespace: kube-system
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["ppu-topology-config"]
+    verbs: ["get"]
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: device-plugin-for-sail
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: device-plugin-for-sail
+subjects:
+  - kind: ServiceAccount
+    name: device-plugin-for-sail
+    namespace: kube-system

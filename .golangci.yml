@@ -1,0 +1,50 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - misspell
+    - gocritic
+    - revive
+    - gocyclo
+    - errorlint
+  settings:
+    gocyclo:
+      min-complexity: 30
+    errorlint:
+      # The codebase recently migrated to %w; keep the wraps check disabled
+      # for now to avoid noise.
+      wraps: false
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gocyclo, errcheck]
+      - path: pkg/utils/
+        linters: [revive]
+        text: "meaningless package names"
+    paths:
+      - "vendor"
+      - "third_party"
+      - "dep"
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    paths:
+      - "vendor"
+      - "third_party"
+      - "dep"
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

@@ -1,0 +1,75 @@
+# Multi-node NCCL test template - PyTorchJob across 2 nodes / 16 devices
+# Status: run this once the RDMA NIC issue has been fixed
+apiVersion: kubeflow.org/v1
+kind: PyTorchJob
+metadata:
+  name: nccl-multinode-test
+  namespace: default
+spec:
+  pytorchReplicaSpecs:
+    Master:
+      replicas: 1
+      template:
+        spec:
+          hostNetwork: true
+          dnsPolicy: ClusterFirstWithHostNet
+          tolerations:
+          - key: node-role.t-head.cn/ppu
+            operator: Exists
+            effect: NoSchedule
+          containers:
+          - name: pytorch
+            image: registry.example.com/your-ppu-training-image:latest
+            env:
+            - name: NCCL_SOCKET_IFNAME
+              value: "bond0"
+            - name: NCCL_IB_HCA
+              value: "mlx5_bond_0,mlx5_bond_1,mlx5_bond_2,mlx5_bond_3"
+            - name: NCCL_IB_GID_INDEX
+              value: "3"
+            - name: NCCL_DEBUG
+              value: "INFO"
+            resources:
+              limits:
+                t-head.cn/ppu: "8"
+            command: ["torchrun"]
+            args:
+            - "--nproc_per_node=8"
+            - "--nnodes=2"
+            - "--node_rank=0"
+            - "--master_addr=$(MASTER_ADDR)"
+            - "--master_port=29500"
+            - "/tmp/nccl_multinode_test.py"
+    Worker:
+      replicas: 1
+      template:
+        spec:
+          hostNetwork: true
+          dnsPolicy: ClusterFirstWithHostNet
+          tolerations:
+          - key: node-role.t-head.cn/ppu
+            operator: Exists
+            effect: NoSchedule
+          containers:
+          - name: pytorch
+            image: registry.example.com/your-ppu-training-image:latest
+            env:
+            - name: NCCL_SOCKET_IFNAME
+              value: "bond0"
+            - name: NCCL_IB_HCA
+              value: "mlx5_bond_0,mlx5_bond_1,mlx5_bond_2,mlx5_bond_3"
+            - name: NCCL_IB_GID_INDEX
+              value: "3"
+            - name: NCCL_DEBUG
+              value: "INFO"
+            resources:
+              limits:
+                t-head.cn/ppu: "8"
+            command: ["torchrun"]
+            args:
+            - "--nproc_per_node=8"
+            - "--nnodes=2"
+            - "--node_rank=1"
+            - "--master_addr=$(MASTER_ADDR)"
+            - "--master_port=29500"
+            - "/tmp/nccl_multinode_test.py"

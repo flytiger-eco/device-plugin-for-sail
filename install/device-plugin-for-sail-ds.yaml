@@ -1,0 +1,102 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: device-plugin-for-sail-ds
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      name: device-plugin-for-sail-ds
+  template:
+    metadata:
+      labels:
+        name: device-plugin-for-sail-ds
+    spec:
+      nodeSelector:
+        t-head.cn/ppu.schedule: "true"
+      # Tolerate all taints so the plugin also runs on tainted/dedicated SAIL
+      # nodes (aligned with the Helm chart).
+      tolerations:
+        - operator: Exists
+      # No hostNetwork/hostPID/hostIPC: the plugin talks to the kubelet over a
+      # unix socket and to the API server over the pod network using its
+      # ServiceAccount. Host access is limited to the mounts below; the
+      # container is privileged only for SAIL device-node / driver access.
+      serviceAccountName: device-plugin-for-sail
+      containers:
+        - image: ghcr.io/flytiger-eco/device-plugin-for-sail:v1.0.0
+          name: device-plugin-for-sail-ctr
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - 'ls /var/lib/kubelet/device-plugins/*.sock 2>/dev/null | grep -qE "(ppu)"'
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - 'ls /var/lib/kubelet/device-plugins/*.sock 2>/dev/null | grep -qE "(ppu)"'
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: spec.nodeName
+            - name: NODE_RESOURCE_HEALTH_CHECK
+              value: "true"
+            - name: NODE_RESOURCE_CHECK_INTERVAL
+              value: "600"
+            # Scheduler-free topology-aware allocation via GetPreferredAllocation.
+            - name: ENABLE_PREFERRED_TOPOLOGY
+              value: "true"
+            # libhgml.so / libuki.so are NOT bundled in the image. If you mount
+            # them from the node's T-Head SAIL SDK installation (see README
+            # "Runtime libraries"), uncomment and adapt:
+            # - name: LD_LIBRARY_PATH
+            #   value: /opt/ppu-sdk/lib
+          securityContext:
+            privileged: true
+          volumeMounts:
+            # kubelet device-plugin registration sockets.
+            - name: device-plugin
+              mountPath: /var/lib/kubelet/device-plugins
+            # SAIL device nodes (/dev/alixpu*, capabilities, IMEX channels).
+            - name: dev
+              mountPath: /dev
+            # CDI spec publication directory, read by containerd.
+            - name: cdi
+              mountPath: /var/run/cdi
+            # Optional SDK runtime-library mount (see env comment above):
+            # - name: ppu-sdk-lib
+            #   mountPath: /opt/ppu-sdk/lib
+            #   readOnly: true
+          # No /proc or /sys hostPath mounts: the driver entries the plugin
+          # reads (/proc/driver/alixpu/{capabilities,ppus}, /sys/bus/pci/
+          # devices/*/numa_node) are kernel-global and already visible through
+          # the container's own procfs/sysfs. Mounting a hostPath subdirectory
+          # inside /proc is additionally rejected by runc's proc-safety check.
+      volumes:
+        - name: device-plugin
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+        - name: dev
+          hostPath:
+            path: /dev
+        - name: cdi
+          hostPath:
+            path: /var/run/cdi
+            type: DirectoryOrCreate
+        # - name: ppu-sdk-lib
+        #   hostPath:
+        #     path: /usr/local/SAIL_SDK/targets/x86_64-linux/lib
+        #     type: Directory

@@ -1,0 +1,90 @@
+# device-plugin-for-sail default values.
+
+global:
+  # Registry prefix prepended to image.repository.
+  imagePrefix: ghcr.io
+  # Enable scheduler-free topology-aware allocation (GetPreferredAllocation).
+  enablePreferredTopology: true
+
+image:
+  repository: flytiger-eco/device-plugin-for-sail
+  tag: v1.0.0
+
+# Suffix appended to the resource name, socket, plugin name and CDI vendor so
+# a canary release can coexist with the production plugin on the same node
+# (including the shared /var/run/cdi directory). Example: "-canary" advertises
+# t-head.cn/ppu-canary and publishes t-head.cn-canary_*.json.
+# Keep this a string; with --set use --set-string resourceSuffix="0" for a
+# purely numeric suffix (a bare --set resourceSuffix=0 is coerced to int,
+# which the template also tolerates).
+resourceSuffix: ""
+
+# Extra nodeSelector entries merged into the pod spec (in addition to the SAIL
+# node affinity). Use it to pin a canary release to specific nodes, e.g.
+#   nodeSelector:
+#     kubernetes.io/hostname: node-1
+nodeSelector: {}
+
+# Runtime libraries: libhgml.so / libuki.so (T-Head SAIL SDK/driver, x86-64)
+# are proprietary and NOT bundled in the image. Point hostPath at the node's
+# SDK library directory (e.g. /usr/local/SAIL_SDK/targets/x86_64-linux/lib) to
+# mount it read-only and set LD_LIBRARY_PATH. Empty hostPath disables the
+# mount (use an image that already contains the libraries instead).
+runtimeLibraries:
+  hostPath: ""
+  mountPath: /opt/ppu-sdk/lib
+
+ppuDevicePluginResource:
+  resources:
+    requests:
+      memory: 100Mi
+      cpu: 20m
+    limits:
+      memory: 500Mi
+      cpu: 500m
+
+nodeResourceHealthCheck:
+  # Periodic node resource health check: every intervalSeconds the plugin
+  # re-reads the local Node from the API server; if the ppu extended resource
+  # stays 0 for two consecutive checks the plugin restarts to re-register.
+  # Set enabled to "false" (or env NODE_RESOURCE_HEALTH_CHECK=false) to opt out.
+  enabled: "true"
+  # interval in seconds, must be >= 180
+  intervalSeconds: "600"
+
+# IMEX channel configuration for SAIL hypernode (cross-node GPU fabric) scenarios.
+imex:
+  # Comma-separated IMEX channel IDs to inject (e.g. "0"). When empty, the
+  # local node's hypernode-link.deploy_mode label controls injection dynamically:
+  # "static" enables channel 0; "dynamic", another value, or no label disables it.
+  # Keep this a string; with --set use --set-string imex.channelIDs="0" (a bare
+  # --set imex.channelIDs=0 is coerced to int, which the template also tolerates).
+  channelIDs: ""
+  # Whether IMEX channels must exist at startup.
+  required: "false"
+
+# CDI (Container Device Interface) mode — uses containerd native CDI injection
+# instead of DeviceSpec. Requires containerd 1.7+ with CDI enabled (validated with
+# containerd 2.x) and Kubernetes v1.31+.
+cdi:
+  enabled: false
+  vendor: "t-head.cn"
+
+# The partition-table ConfigMap (kube-system/ppu-topology-config) is shared
+# cluster state. Only one release should create it; set create=false when a
+# production plugin or another release already owns it (the plugin still reads
+# it through the namespace-scoped Role). Requires global.enablePreferredTopology.
+partitionTable:
+  create: true
+
+livenessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  initialDelaySeconds: 10
+  periodSeconds: 15
+  timeoutSeconds: 5
+  failureThreshold: 3

@@ -1,0 +1,14 @@
+device-plugin-for-sail
+Copyright 2022-2026 Zhejiang Runhe Cloud Intelligence Technology Co., Ltd.
+
+This product includes software developed by third parties. Go dependencies
+are declared in go.mod and fetched at build time (they are not vendored in
+this repository); each module retains its original copyright notices and
+license terms — refer to the LICENSE and NOTICE files within each module for
+the applicable terms.
+
+At runtime the plugin loads the T-Head SAIL management libraries libhgml.so
+and libuki.so via dlopen. These libraries are proprietary T-Head components
+distributed with the T-Head SAIL SDK/driver. They are provided separately at
+runtime (for example from the SDK installation on the node) and are NOT
+redistributed by this repository.
