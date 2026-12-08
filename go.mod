@@ -3,6 +3,7 @@ module github.com/flytiger-eco/device-plugin-for-sail
 go 1.27.0
 
 require (
+	github.com/flytiger-eco/go-hgml v0.0.0-20261208072856-d1c52d312f35
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-logr/logr v1.4.4
 	github.com/spf13/cobra v1.10.2

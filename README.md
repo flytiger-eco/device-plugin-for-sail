@@ -20,7 +20,7 @@ them with the kubelet, and injects the assigned devices into containers.
 
 The plugin runs as a DaemonSet on SAIL nodes:
 
-1. **Discovery** — `pkg/hgml` loads `libhgml.so` via `dlopen` and enumerates whole devices
+1. **Discovery** — the go-hgml `abi` layer loads `libhgml.so` via `dlopen` and enumerates whole devices
    and MIG instances; each is exposed as a kubelet extended resource.
 2. **Registration** — the plugin registers its socket with the kubelet and streams device
    health through `ListAndWatch`.
@@ -265,7 +265,7 @@ CGO_ENABLED=1 go test -race -count=1 ./...
 Dependencies are not vendored in this repository; `go mod download` fetches them
 from the module proxy (use `go mod vendor` if you prefer a local vendor tree).
 
-`pkg/hgml` loads `libhgml.so` (which depends on `libuki.so`) via `dlopen` at runtime, so
+The go-hgml `abi` layer loads `libhgml.so` (which depends on `libuki.so`) via `dlopen` at runtime, so
 building and testing do not require the native libraries or SAIL hardware; they are only
 needed when the binary runs on a node. The libraries are **not** bundled in this
 repository or its container image; see [Runtime libraries](#runtime-libraries) for how
