@@ -1,0 +1,89 @@
+name: Release Docker Image
+
+# Build the device-plugin image (root Dockerfile) for linux/amd64 and publish it
+# to GitHub Packages (ghcr.io) with the built-in GITHUB_TOKEN, mirroring the
+# sglang-for-sail release-docker flow. Triggered by version tags (v*) and
+# manually; images are pushed only to ghcr.io.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image tag to publish (e.g. v1.0.0); defaults to the ref name'
+        required: false
+        type: string
+        default: ''
+      push:
+        description: 'Push the built image to ghcr.io; disable for a build-only dry run'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# packages: write lets docker/login-action push the image to ghcr.io.
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute image metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          # ghcr.io image paths must be lowercase.
+          owner_lc=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          full_sha=$(git rev-parse HEAD)
+          short_sha="${full_sha::7}"
+          if [ -n "${{ inputs.tag }}" ]; then
+            tag="${{ inputs.tag }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            tag="edge-${short_sha}"
+          fi
+          echo "image=ghcr.io/${owner_lc}/device-plugin-for-sail" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "sha=${full_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Packages
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: ${{ inputs.push || github.event_name == 'push' }}
+          provenance: false
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
+          build-args: |
+            BUILD_COMMIT=${{ steps.meta.outputs.sha }}
+            BUILD_URL=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Write image address to job summary
+        run: |
+          printf 'device-plugin image: `%s:%s`\n' \
+            "${{ steps.meta.outputs.image }}" "${{ steps.meta.outputs.tag }}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
