@@ -4,7 +4,7 @@
 # images manually via `make build`, then deploy them to a cluster for
 # verification.
 #
-# Note: pkg/hgml loads libhgml.so (which depends on libuki.so) through dlopen,
+# Note: the go-hgml abi layer loads libhgml.so (which depends on libuki.so) through dlopen,
 # so no native libraries need to be linked at build time. CGO_ENABLED=1 is
 # enough for vet/test in CI; SAIL hardware is only required at runtime.
 name: CI

@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/flytiger-eco/device-plugin-for-sail/pkg/hgml"
 	"github.com/flytiger-eco/device-plugin-for-sail/pkg/mig"
 	"github.com/flytiger-eco/device-plugin-for-sail/pkg/types"
+	"github.com/flytiger-eco/go-hgml/abi"
 	log "k8s.io/klog/v2"
 	pluginapi "k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
 )
@@ -23,26 +23,47 @@ import (
 // reported as a whole PPU, and a device whose MIG enumeration fails is skipped
 // (with an error log) rather than misadvertised as a whole PPU.
 func BuildPPUDeviceInfo() (map[string][]*types.PPUDeviceInfo, error) {
-	ret := hgml.Init()
-	if ret != hgml.Success {
-		return nil, fmt.Errorf("failed to initialize HGML: %v (%s)", ret, hgml.LoadError())
+	lib := newLibrary()
+	if ret := lib.Init(); ret != abi.OK {
+		// DlError only describes a dlopen failure; for an init failure after a
+		// successful load it is empty or stale, so use the library's own string.
+		detail := lib.ErrorString(ret)
+		if ret == abi.LibraryNotFound {
+			detail = abi.DlError()
+		}
+		return nil, fmt.Errorf("failed to initialize HGML: %v (%s)", ret, detail)
 	}
-	defer hgml.Shutdown()
+	defer func() {
+		if ret := lib.Shutdown(); ret != abi.OK {
+			log.Warningf("hgml shutdown: %v", ret)
+		}
+	}()
 
-	deviceCount, err := GetPPUDeviceCount()
+	return buildPPUDeviceInfo(lib, walkMigInstances, GetDeviceFilePaths)
+}
+
+// newLibrary is the library constructor seam, overridable in tests.
+var newLibrary = abi.New
+
+// buildPPUDeviceInfo enumerates devices through lib and aggregates their info
+// by resource type. A device whose handle or info collection fails is skipped
+// with an error log rather than misadvertised. It is separated from
+// BuildPPUDeviceInfo so the orchestration can be tested with a fake library.
+func buildPPUDeviceInfo(lib abi.Interface, walk migWalker, paths devicePathsFunc) (map[string][]*types.PPUDeviceInfo, error) {
+	deviceCount, err := GetPPUDeviceCount(lib)
 	if err != nil {
 		return nil, err
 	}
 	deviceInfos := make(map[string][]*types.PPUDeviceInfo)
 
 	for deviceIndex := 0; deviceIndex < deviceCount; deviceIndex++ {
-		device, ret := hgml.DeviceGetHandleByIndex(deviceIndex)
-		if ret != hgml.Success {
+		device, ret := lib.DeviceGetHandleByIndex(deviceIndex)
+		if ret != abi.OK {
 			log.Errorf("get device info error: %s",
 				fmt.Errorf("error getting device handle: %v", ret))
 			continue
 		}
-		infos, err := collectDeviceInfo(device, walkMigInstances, GetDeviceFilePaths)
+		infos, err := collectDeviceInfo(device, walk, paths)
 		if err != nil {
 			log.Errorf("skip device %d: %v", deviceIndex, err)
 			continue
@@ -55,18 +76,18 @@ func BuildPPUDeviceInfo() (map[string][]*types.PPUDeviceInfo, error) {
 	return deviceInfos, nil
 }
 
-// ppuDevice is the whole-card hgml surface needed to describe one device.
-// hgml.Device implements it; tests provide fakes without PPU hardware.
+// ppuDevice is the whole-card ABI surface needed to describe one device.
+// abi.Device implements it; tests provide fakes without PPU hardware.
 type ppuDevice interface {
-	GetIndex() (int, hgml.Return)
-	GetUUID() (string, hgml.Return)
-	GetMaxMigDeviceCount() (int, hgml.Return)
+	GetIndex() (int, abi.Status)
+	GetUUID() (string, abi.Status)
+	GetMaxMigDeviceCount() (uint, abi.Status)
 }
 
-// migDevice is the MIG-instance hgml surface needed to describe one instance.
+// migDevice is the MIG-instance ABI surface needed to describe one instance.
 type migDevice interface {
-	GetName() (string, hgml.Return)
-	GetUUID() (string, hgml.Return)
+	GetName() (string, abi.Status)
+	GetUUID() (string, abi.Status)
 }
 
 // migWalker enumerates the MIG instances of a device, invoking f for each.
@@ -77,11 +98,11 @@ type devicePathsFunc func(deviceIndex, giID, ciID int) ([]string, error)
 
 // walkMigInstances is the production migWalker, backed by hgml via pkg/mig.
 func walkMigInstances(device ppuDevice, f func(md migDevice, giID, ciID int) error) error {
-	d, ok := device.(hgml.Device)
+	d, ok := device.(abi.Device)
 	if !ok {
 		return fmt.Errorf("unsupported device handle type %T", device)
 	}
-	return mig.WalkMigInstances(d, func(_, md hgml.Device, giID, ciID int) error {
+	return mig.WalkMigInstances(d, func(_, md abi.Device, giID, ciID int) error {
 		return f(md, giID, ciID)
 	})
 }
@@ -92,11 +113,11 @@ func walkMigInstances(device ppuDevice, f func(md migDevice, giID, ciID int) err
 // device instead of advertising a MIG card as a whole PPU.
 func collectDeviceInfo(device ppuDevice, walk migWalker, devicePaths devicePathsFunc) ([]*types.PPUDeviceInfo, error) {
 	ppuDeviceIndex, ret := device.GetIndex()
-	if ret != hgml.Success {
+	if ret != abi.OK {
 		return nil, fmt.Errorf("error getting ppu device index handle: %v", ret)
 	}
 	ppuDeviceUUID, ret := device.GetUUID()
-	if ret != hgml.Success {
+	if ret != abi.OK {
 		return nil, fmt.Errorf("error getting ppu device uuid handle: %v", ret)
 	}
 
@@ -106,9 +127,9 @@ func collectDeviceInfo(device ppuDevice, walk migWalker, devicePaths devicePaths
 	// probe failure is a real error and must not degrade to a whole card.
 	maxMig, ret := device.GetMaxMigDeviceCount()
 	switch {
-	case ret == hgml.ErrorNotSupported, ret == hgml.Success && maxMig == 0:
+	case ret == abi.NotSupported, ret == abi.OK && maxMig == 0:
 		return []*types.PPUDeviceInfo{wholeCardDeviceInfo(ppuDeviceIndex, ppuDeviceUUID)}, nil
-	case ret != hgml.Success:
+	case ret != abi.OK:
 		return nil, fmt.Errorf("error getting max MIG device count: %v", ret)
 	}
 
@@ -137,11 +158,11 @@ func collectDeviceInfo(device ppuDevice, walk migWalker, devicePaths devicePaths
 // buildMigDeviceInfo describes one MIG compute instance.
 func buildMigDeviceInfo(md migDevice, ppuDeviceIndex int, ppuDeviceUUID string, giID, ciID int, devicePaths devicePathsFunc) (*types.PPUDeviceInfo, error) {
 	ppuMigName, ret := md.GetName()
-	if ret != hgml.Success {
+	if ret != abi.OK {
 		return nil, fmt.Errorf("error getting mig device name handle: %v", ret)
 	}
 	ppuMigUUID, ret := md.GetUUID()
-	if ret != hgml.Success {
+	if ret != abi.OK {
 		return nil, fmt.Errorf("error getting mig device uuid handle: %v", ret)
 	}
 	migDeviceType, err := migDeviceTypeFromName(ppuMigName)

@@ -19,7 +19,7 @@ For security issues, please follow [SECURITY.md](SECURITY.md) instead of opening
 Requirements:
 
 - **Go 1.27+** (the module declares `go 1.27.0`).
-- A C toolchain (`CGO_ENABLED=1` is required because `pkg/hgml` uses cgo).
+- A C toolchain (`CGO_ENABLED=1` is required because the go-hgml `abi` binding uses cgo).
 - `golangci-lint` v2 for linting.
 
 The native SAIL libraries (`libhgml.so` / `libuki.so`) are loaded with `dlopen` at

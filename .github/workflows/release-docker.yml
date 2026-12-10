@@ -1,0 +1,120 @@
+name: Release Docker Image
+
+# Build the device-plugin image (root Dockerfile) for linux/amd64 and publish it
+# to GitHub Packages (ghcr.io) with the built-in GITHUB_TOKEN, mirroring the
+# sglang-for-sail release-docker flow. Images are pushed only to ghcr.io.
+#
+# Release paths:
+#   * workflow_dispatch (self-service): available once this file is on the
+#     default branch. Run it with tag=vX.Y.Z to publish that version, or with
+#     push=false for a build-only dry run.
+#   * push.tags v* (org-maintainer only): creating protected release tags is
+#     restricted by the org tag ruleset, so this trigger is initiated by an
+#     authorized maintainer, not by arbitrary contributors.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image tag to publish (e.g. v1.0.0); defaults to the ref name'
+        required: false
+        type: string
+        default: ''
+      push:
+        description: 'Push the built image to ghcr.io; disable for a build-only dry run'
+        required: false
+        type: boolean
+        default: true
+
+# Queue publishes instead of cancelling a run that may already have written to
+# the registry; a half-pushed tag set is worse than waiting.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# packages: write lets docker/login-action push the image to ghcr.io.
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # Dynamic values are passed as env (data), never interpolated into the
+      # shell, and the resulting tag is validated against OCI tag syntax before
+      # it reaches GITHUB_OUTPUT or any later step.
+      - name: Compute image metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          # ghcr.io image paths must be lowercase.
+          owner_lc=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          full_sha=$(git rev-parse HEAD)
+          short_sha=${full_sha:0:7}
+          if [ -n "$INPUT_TAG" ]; then
+            tag=$INPUT_TAG
+          elif [ "$REF_TYPE" = "tag" ]; then
+            tag=$REF_NAME
+          else
+            tag="edge-${short_sha}"
+          fi
+          tag_re='^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$'
+          if [[ ! "$tag" =~ $tag_re ]]; then
+            echo "::error::invalid image tag; must match ${tag_re}" >&2
+            exit 1
+          fi
+          {
+            echo "image=ghcr.io/${owner_lc}/device-plugin-for-sail"
+            echo "tag=${tag}"
+            echo "sha=${full_sha}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Packages
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: ${{ inputs.push || github.event_name == 'push' }}
+          provenance: false
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
+          # OCI traceability labels (action inputs are data, not shell). The
+          # root Dockerfile declares no BUILD_* args, so metadata is attached
+          # here rather than passed as unconsumed build-args.
+          labels: |
+            org.opencontainers.image.title=device-plugin-for-sail
+            org.opencontainers.image.revision=${{ steps.meta.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Write image address to job summary
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          printf 'device-plugin image: `%s:%s`\n' "$IMAGE" "$TAG" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

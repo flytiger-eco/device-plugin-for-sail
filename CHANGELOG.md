@@ -32,14 +32,14 @@ builds, and documented public contracts.
   `t-head.cn/ppu_name` and `t-head.cn/hypernode-link.deploy_mode` node labels
   are documented as stable public contracts under the t-head.cn brand, with
   cluster labeling instructions.
-- `pkg/hgml` package documentation: single-goroutine contract for
-  `Init`/`Shutdown`/`load` and the process-global C state, plus a cross-reference
-  to the sibling ABI layer `github.com/flytiger-eco/go-hgml` (this package is a
-  minimal in-repo binding; keep the two in sync to avoid ABI drift).
 - DaemonSet manifests (standalone and Helm): tolerate-all-taints tolerations so
   the plugin schedules on tainted/dedicated SAIL nodes.
 
 ### Changed
+
+- Device enumeration now depends on the public `github.com/flytiger-eco/go-hgml`
+  module (raw `abi` layer) instead of an in-tree binding; `GetPPUDeviceCount`
+  takes an `abi.Interface` and the MIG walker uses `abi.Device`/`abi.Status`.
 
 - Allocate now rejects unknown device IDs in both CDI and DeviceSpec modes
   (a stale kubelet checkpoint after device replacement fails admission loudly
@@ -89,6 +89,8 @@ builds, and documented public contracts.
   and lint failures now block merges (`continue-on-error` removed).
 
 ### Removed
+
+- In-tree `pkg/hgml` cgo binding; its role is now filled by `go-hgml/abi`.
 
 - Vendored Go dependencies (`vendor/`); dependencies are declared in `go.mod`
   and fetched at build time. NOTICE updated accordingly.
