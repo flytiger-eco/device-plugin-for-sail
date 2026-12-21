@@ -139,6 +139,12 @@ resources:
 
 ## Topology-aware preferred allocation
 
+The plugin always reports known device NUMA affinities through the kubelet device plugin
+API's `TopologyInfo` field, including the parent PPU's NUMA node for MIG instances.
+Unknown NUMA affinities are omitted. This allows the kubelet Topology Manager to
+coordinate PPU allocation with CPU and memory topology hints when their resource
+managers and topology policies are configured, independently of preferred allocation.
+
 Enabled with `ENABLE_PREFERRED_TOPOLOGY=true` (or `--enable-preferred-topology`). The plugin
 advertises `GetPreferredAllocationAvailable` and, when the kubelet asks for a preferred
 allocation, returns a topologically aligned device set:

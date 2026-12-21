@@ -8,6 +8,7 @@ package command
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -16,12 +17,29 @@ import (
 
 	"github.com/flytiger-eco/device-plugin-for-sail/pkg/cdifile"
 	"github.com/flytiger-eco/device-plugin-for-sail/pkg/imex"
+	"github.com/flytiger-eco/device-plugin-for-sail/pkg/manage"
+	"github.com/flytiger-eco/device-plugin-for-sail/pkg/types"
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 )
+
+func TestAdvertisedDeviceTopology(t *testing.T) {
+	devices := []*types.PPUDeviceInfo{
+		{DeviceUUID: "ppu-0", PPUDeviceUUID: "ppu-0"},
+		{DeviceUUID: "mig-1", PPUDeviceUUID: "ppu-1"},
+		{DeviceUUID: "mig-2", PPUDeviceUUID: "ppu-1"},
+		{DeviceUUID: "mig-unknown", PPUDeviceUUID: "ppu-2"},
+		{DeviceUUID: "ppu-missing", PPUDeviceUUID: "ppu-missing"},
+	}
+	physical := map[string]int{"ppu-0": 0, "ppu-1": 3, "ppu-2": -1}
+	want := manage.DeviceTopology{"ppu-0": 0, "mig-1": 3, "mig-2": 3, "mig-unknown": -1}
+	if got := advertisedDeviceTopology(devices, physical); !maps.Equal(got, want) {
+		t.Errorf("advertisedDeviceTopology = %v, want %v", got, want)
+	}
+}
 
 func setDetectParams(t *testing.T, attempts int, interval, budget time.Duration) {
 	t.Helper()

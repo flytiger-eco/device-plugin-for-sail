@@ -12,6 +12,8 @@ builds, and documented public contracts.
 
 ### Added
 
+- Report known NUMA affinities through the kubelet device plugin `TopologyInfo`
+  field for whole PPUs and MIG instances, independently of preferred allocation.
 - This changelog.
 - Helm chart values: `resourceSuffix` (canary coexistence with the production
   plugin), `runtimeLibraries.hostPath`/`mountPath` (read-only mount of the
