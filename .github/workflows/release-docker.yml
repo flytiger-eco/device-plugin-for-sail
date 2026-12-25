@@ -306,7 +306,6 @@ jobs:
           provenance: false
           tags: |
             ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
-            ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
           labels: |
             org.opencontainers.image.title=device-plugin-for-sail
             org.opencontainers.image.revision=${{ steps.meta.outputs.sha }}
@@ -567,15 +566,15 @@ jobs:
           NAME: device-plugin-for-sail
           TAG: ${{ needs.build-and-publish.outputs.tag }}
           DIGEST: ${{ needs.build-and-publish.outputs.digest }}
-          REPO_STAMP: "${IMAGE#ghcr.io/}"
           IMAGE: ${{ needs.build-and-publish.outputs.image }}
         run: |
           set -euo pipefail
+          repo_stamp="${IMAGE#ghcr.io/}"
           helm lint "$CHART"
           helm template "$NAME" "$CHART" > /dev/null
           helm package "$CHART" --version "$VERSION" --app-version "$VERSION"
           # Validate the stamp inside the PACKAGED artifact, not just the tree.
-          helm show values "${NAME}-${VERSION}.tgz" | grep -Fxq "  repository: $REPO_STAMP"
+          helm show values "${NAME}-${VERSION}.tgz" | grep -Fxq "  repository: $repo_stamp"
           helm show values "${NAME}-${VERSION}.tgz" | grep -Fxq "  tag: $TAG"
           helm show values "${NAME}-${VERSION}.tgz" | grep -Fxq "  digest: $DIGEST"
 
