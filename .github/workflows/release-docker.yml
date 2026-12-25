@@ -349,7 +349,7 @@ jobs:
             sleep 5
           done
           if [ "$code" = "200" ]; then
-            rev=$(TOKEN="$token" REPO="$repo_path" MF="$mf" python3 - <<'PY'
+            if ! rev=$(TOKEN="$token" REPO="$repo_path" MF="$mf" python3 - <<'PY'
           import json, os, urllib.request
           token, repo = os.environ["TOKEN"], os.environ["REPO"]
           accept_m = ("application/vnd.oci.image.manifest.v1+json,"
@@ -377,7 +377,10 @@ jobs:
           labels = (c.get("config") or {}).get("Labels") or {}
           print(labels.get("org.opencontainers.image.revision") or "")
           PY
-            ) || rev=''
+            ); then
+              echo "::error::failed to inspect alias ${alias} (registry read error); refusing to publish blind" >&2
+              exit 1
+            fi
             if [ "$rev" != "$SHA" ] && [ "$OVERWRITE" != "yes" ]; then
               echo "::error::alias ${alias} points at revision ${rev:-unknown}, not ${SHA}; set overwrite=true to replace" >&2
               exit 1
