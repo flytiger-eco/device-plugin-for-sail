@@ -71,6 +71,8 @@ jobs:
       semver: ${{ steps.t.outputs.semver }}
       chart_version: ${{ steps.t.outputs.chart_version }}
       charthash: ${{ steps.t.outputs.charthash }}
+      shahash: ${{ steps.t.outputs.shahash }}
+      chart_oci: ${{ steps.t.outputs.chart_oci }}
     steps:
       - name: Validate tag and compute case-sensitive lock hash
         id: t
@@ -100,8 +102,8 @@ jobs:
               # literal prerelease tag (prepare rejects literals in this
               # namespace) and never produces numeric leading-zero identifiers.
               h=$(printf '%s' "$release" | sha256sum | cut -c1-12)
-              chart_version="${release%%+*}-build-${h}"
-              ref="v${chart_version}"
+              chart_version=$release
+              ref="v${release%%+*}-build-${h}"
             else
               chart_version=$release
               if [[ "$chart_version" == *-build-* ]]; then
@@ -126,12 +128,16 @@ jobs:
           esac
           hash=$(printf '%s' "$tag" | sha256sum | cut -d' ' -f1)
           charthash=$(printf '%s' "$chart_version" | sha256sum | cut -d' ' -f1)
+          shahash=$(printf '%s' "$SHA" | sha256sum | cut -d' ' -f1)
+          chart_oci=${chart_version//+/_}
           {
             echo "tag=${tag}"
             echo "taghash=${hash}"
             echo "semver=${semver}"
             echo "chart_version=${chart_version}"
             echo "charthash=${charthash}"
+            echo "shahash=${shahash}"
+            echo "chart_oci=${chart_oci}"
           } >> "$GITHUB_OUTPUT"
 
   build-and-publish:
@@ -312,93 +318,6 @@ jobs:
 
       # Fail the release if the published tag is not anonymously pullable (a new
       # GHCR package can be private while shipped deployments have no creds).
-      # Preserve the commit-addressed alias (sha-<full SHA>) that earlier
-      # releases published. It is immutable per commit: an existing alias whose
-      # revision label differs from this checkout is rejected unless
-      # overwrite=true; a missing alias is (re)created from the resolved digest
-      # without rebuilding, repairing partial pushes.
-      - name: Ensure commit-addressed image alias
-        if: ${{ inputs.push || github.event_name == 'push' }}
-        env:
-          IMAGE: ${{ steps.meta.outputs.image }}
-          SHA: ${{ steps.meta.outputs.sha }}
-          DIGEST: ${{ steps.build.outputs.digest || steps.plan.outputs.digest }}
-          OVERWRITE: ${{ inputs.overwrite && 'yes' || 'no' }}
-          ACTOR: ${{ github.actor }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          repo_path="${IMAGE#ghcr.io/}"
-          alias="sha-${SHA}"
-          mf="${RUNNER_TEMP:-/tmp}/alias-manifest.json"
-          code=000
-          for attempt in 1 2 3; do
-            token=$(printf 'user="%s:%s"\n' "$ACTOR" "$GH_TOKEN" \
-              | curl -sf --max-time 30 -K - \
-                "https://ghcr.io/token?scope=repository:${repo_path}:pull&service=ghcr.io" \
-              | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])' 2>/dev/null) || token=''
-            if [ -n "$token" ]; then
-              code=$(printf 'header="Authorization: Bearer %s"\n' "$token" \
-                | curl -s --max-time 30 -K - -o "$mf" -w '%{http_code}' \
-                -H 'Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json' \
-                "https://ghcr.io/v2/${repo_path}/manifests/${alias}") || code=000
-            else
-              code=000
-            fi
-            case "$code" in 200|404) break ;; esac
-            sleep 5
-          done
-          if [ "$code" = "200" ]; then
-            if ! rev=$(TOKEN="$token" REPO="$repo_path" MF="$mf" python3 - <<'PY'
-          import json, os, urllib.request
-          token, repo = os.environ["TOKEN"], os.environ["REPO"]
-          accept_m = ("application/vnd.oci.image.manifest.v1+json,"
-                      "application/vnd.oci.image.index.v1+json,"
-                      "application/vnd.docker.distribution.manifest.v2+json,"
-                      "application/vnd.docker.distribution.manifest.list.v2+json")
-          accept_c = ("application/vnd.oci.image.config.v1+json,"
-                      "application/vnd.docker.container.image.v1+json")
-          def get(url, accept):
-              req = urllib.request.Request(url, headers={"Accept": accept})
-              req.add_unredirected_header("Authorization", "Bearer " + token)
-              with urllib.request.urlopen(req, timeout=30) as r:
-                  return json.load(r)
-          m = json.load(open(os.environ["MF"]))
-          if "index" in m.get("mediaType", "") or "list" in m.get("mediaType", ""):
-              kids = m.get("manifests", [])
-              pick = next((k for k in kids
-                           if (k.get("platform") or {}).get("os") == "linux"
-                           and (k.get("platform") or {}).get("architecture") == "amd64"),
-                          kids[0] if kids else None)
-              if pick is None:
-                  raise SystemExit(1)
-              m = get("https://ghcr.io/v2/%s/manifests/%s" % (repo, pick["digest"]), accept_m)
-          c = get("https://ghcr.io/v2/%s/blobs/%s" % (repo, m["config"]["digest"]), accept_c)
-          labels = (c.get("config") or {}).get("Labels") or {}
-          print(labels.get("org.opencontainers.image.revision") or "")
-          PY
-            ); then
-              echo "::error::failed to inspect alias ${alias} (registry read error); refusing to publish blind" >&2
-              exit 1
-            fi
-            if [ "$rev" != "$SHA" ] && [ "$OVERWRITE" != "yes" ]; then
-              echo "::error::alias ${alias} points at revision ${rev:-unknown}, not ${SHA}; set overwrite=true to replace" >&2
-              exit 1
-            fi
-            alias_digest="sha256:$(sha256sum "$mf" | cut -d' ' -f1)"
-            if [ "$rev" = "$SHA" ] && [ "$alias_digest" != "$DIGEST" ] && [ "$OVERWRITE" != "yes" ]; then
-              echo "reusing existing commit alias ${alias} (${alias_digest}); not moving it without overwrite=true"
-              exit 0
-            fi
-          elif [ "$code" != "404" ]; then
-            echo "::error::cannot inspect alias ${alias} (HTTP $code); refusing to publish blind" >&2
-            exit 1
-          fi
-          docker buildx imagetools create --prefer-index=false -t "$IMAGE:${alias}" "$IMAGE@$DIGEST"
-          echo "commit alias OK: ${IMAGE}:${alias} -> ${DIGEST}"
-
-      # A newly created GHCR package can be private while consumers have no
-      # credentials; fail the release if the chart is not anonymously pullable.
       - name: Verify image is anonymously pullable
         if: ${{ inputs.push || github.event_name == 'push' }}
         env:
@@ -473,6 +392,7 @@ jobs:
         env:
           OWNER: ${{ github.repository_owner }}
           CHART_VERSION: ${{ needs.prepare.outputs.chart_version }}
+          CHART_OCI: ${{ needs.prepare.outputs.chart_oci }}
         run: |
           set -euo pipefail
           version=$CHART_VERSION
@@ -486,6 +406,7 @@ jobs:
             echo "version=${version}"
             echo "oci=oci://ghcr.io/${owner_lc}/helm-charts"
             echo "repo_path=${owner_lc}/helm-charts/device-plugin-for-sail"
+            echo "oci_tag=${CHART_OCI}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Packages
@@ -504,6 +425,7 @@ jobs:
         env:
           REPO_PATH: ${{ steps.meta.outputs.repo_path }}
           VERSION: ${{ steps.meta.outputs.version }}
+          OCI_TAG: ${{ steps.meta.outputs.oci_tag }}
           OVERWRITE: ${{ inputs.overwrite_chart && 'yes' || 'no' }}
           ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -519,7 +441,7 @@ jobs:
               code=$(printf 'header="Authorization: Bearer %s"\n' "$token" \
                 | curl -s --max-time 30 -K - -o /dev/null -w '%{http_code}' \
                 -H 'Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json' \
-                "https://ghcr.io/v2/${REPO_PATH}/manifests/${VERSION}") || code=000
+                "https://ghcr.io/v2/${REPO_PATH}/manifests/${OCI_TAG}") || code=000
             else
               code=000
             fi
@@ -633,3 +555,116 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           printf 'helm chart: `%s/%s:%s`\n' "$OCI" "$NAME" "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The commit alias is shared by every release tag of the same commit, so its
+  # read-check-write is serialized by commit SHA in its own job, independent of
+  # the per-tag image lock.
+  alias:
+    needs: [prepare, build-and-publish]
+    if: ${{ inputs.push || github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ${{ github.workflow }}-${{ needs.prepare.outputs.shahash }}-alias
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GitHub Packages
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Preserve the commit-addressed alias (sha-<full SHA>) that earlier
+      # releases published. It is immutable per commit: an existing alias whose
+      # revision label differs from this checkout is rejected unless
+      # overwrite=true; a missing alias is (re)created from the resolved digest
+      # without rebuilding, repairing partial pushes.
+      - name: Ensure commit-addressed image alias
+        if: ${{ inputs.push || github.event_name == 'push' }}
+        env:
+          IMAGE: ${{ needs.build-and-publish.outputs.image }}
+          SHA: ${{ github.sha }}
+          DIGEST: ${{ needs.build-and-publish.outputs.digest }}
+          OVERWRITE: ${{ inputs.overwrite && 'yes' || 'no' }}
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo_path="${IMAGE#ghcr.io/}"
+          alias="sha-${SHA}"
+          mf="${RUNNER_TEMP:-/tmp}/alias-manifest.json"
+          code=000
+          for attempt in 1 2 3; do
+            token=$(printf 'user="%s:%s"\n' "$ACTOR" "$GH_TOKEN" \
+              | curl -sf --max-time 30 -K - \
+                "https://ghcr.io/token?scope=repository:${repo_path}:pull&service=ghcr.io" \
+              | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])' 2>/dev/null) || token=''
+            if [ -n "$token" ]; then
+              code=$(printf 'header="Authorization: Bearer %s"\n' "$token" \
+                | curl -s --max-time 30 -K - -o "$mf" -w '%{http_code}' \
+                -H 'Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+                "https://ghcr.io/v2/${repo_path}/manifests/${alias}") || code=000
+            else
+              code=000
+            fi
+            case "$code" in 200|404) break ;; esac
+            sleep 5
+          done
+          if [ "$code" = "200" ]; then
+            if ! rev=$(TOKEN="$token" REPO="$repo_path" MF="$mf" python3 - <<'PY'
+          import json, os, urllib.request
+          token, repo = os.environ["TOKEN"], os.environ["REPO"]
+          accept_m = ("application/vnd.oci.image.manifest.v1+json,"
+                      "application/vnd.oci.image.index.v1+json,"
+                      "application/vnd.docker.distribution.manifest.v2+json,"
+                      "application/vnd.docker.distribution.manifest.list.v2+json")
+          accept_c = ("application/vnd.oci.image.config.v1+json,"
+                      "application/vnd.docker.container.image.v1+json")
+          def get(url, accept):
+              req = urllib.request.Request(url, headers={"Accept": accept})
+              req.add_unredirected_header("Authorization", "Bearer " + token)
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
+          m = json.load(open(os.environ["MF"]))
+          if "index" in m.get("mediaType", "") or "list" in m.get("mediaType", ""):
+              kids = m.get("manifests", [])
+              pick = next((k for k in kids
+                           if (k.get("platform") or {}).get("os") == "linux"
+                           and (k.get("platform") or {}).get("architecture") == "amd64"),
+                          kids[0] if kids else None)
+              if pick is None:
+                  raise SystemExit(1)
+              m = get("https://ghcr.io/v2/%s/manifests/%s" % (repo, pick["digest"]), accept_m)
+          c = get("https://ghcr.io/v2/%s/blobs/%s" % (repo, m["config"]["digest"]), accept_c)
+          labels = (c.get("config") or {}).get("Labels") or {}
+          print(labels.get("org.opencontainers.image.revision") or "")
+          PY
+            ); then
+              echo "::error::failed to inspect alias ${alias} (registry read error); refusing to publish blind" >&2
+              exit 1
+            fi
+            if [ "$rev" != "$SHA" ] && [ "$OVERWRITE" != "yes" ]; then
+              echo "::error::alias ${alias} points at revision ${rev:-unknown}, not ${SHA}; set overwrite=true to replace" >&2
+              exit 1
+            fi
+            alias_digest="sha256:$(sha256sum "$mf" | cut -d' ' -f1)"
+            if [ "$rev" = "$SHA" ] && [ "$alias_digest" != "$DIGEST" ] && [ "$OVERWRITE" != "yes" ]; then
+              echo "reusing existing commit alias ${alias} (${alias_digest}); not moving it without overwrite=true"
+              exit 0
+            fi
+          elif [ "$code" != "404" ]; then
+            echo "::error::cannot inspect alias ${alias} (HTTP $code); refusing to publish blind" >&2
+            exit 1
+          fi
+          docker buildx imagetools create --prefer-index=false -t "$IMAGE:${alias}" "$IMAGE@$DIGEST"
+          echo "commit alias OK: ${IMAGE}:${alias} -> ${DIGEST}"
+
+      # A newly created GHCR package can be private while consumers have no
+      # credentials; fail the release if the chart is not anonymously pullable.
