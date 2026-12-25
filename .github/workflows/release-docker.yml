@@ -4,6 +4,10 @@ name: Release Docker Image
 # it to GitHub Packages (ghcr.io) with the built-in GITHUB_TOKEN, mirroring the
 # sglang-for-sail release-docker flow. Helm charts are published too.
 #
+# Release tags may carry SemVer build metadata; '+' is encoded into a
+# collision-safe prerelease suffix for OCI image/chart tags. Every release also
+# (re)publishes the immutable sha-<commit> alias from the resolved digest.
+#
 # Model: a published tag is immutable. Before pushing, the workflow inspects the
 # destination tag (authenticated read, private packages included) and verifies a
 # linux/amd64 image with the matching revision label:
@@ -92,7 +96,17 @@ jobs:
             release=${ref#v}
             if [[ "$release" == *+* ]]; then
               h=$(printf '%s' "$release" | sha256sum | cut -c1-8)
-              chart_version="${release//+/-}-b${h}"
+              base=${release%%+*}
+              build=${release#*+}
+              norm=''
+              IFS='.' read -ra ids <<< "$build"
+              for id in "${ids[@]}"; do
+                # SemVer prerelease numeric identifiers must not have leading
+                # zeros; normalize so the encoded chart version stays valid.
+                if [[ "$id" =~ ^[0-9]+$ ]]; then id=$((10#$id)); fi
+                norm="${norm:+$norm.}$id"
+              done
+              chart_version="${base}-${norm}-b${h}"
               ref="v${chart_version}"
             else
               chart_version=$release
@@ -292,6 +306,7 @@ jobs:
           provenance: false
           tags: |
             ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
           labels: |
             org.opencontainers.image.title=device-plugin-for-sail
             org.opencontainers.image.revision=${{ steps.meta.outputs.sha }}
@@ -300,6 +315,85 @@ jobs:
 
       # Fail the release if the published tag is not anonymously pullable (a new
       # GHCR package can be private while shipped deployments have no creds).
+      # Preserve the commit-addressed alias (sha-<full SHA>) that earlier
+      # releases published. It is immutable per commit: an existing alias whose
+      # revision label differs from this checkout is rejected unless
+      # overwrite=true; a missing alias is (re)created from the resolved digest
+      # without rebuilding, repairing partial pushes.
+      - name: Ensure commit-addressed image alias
+        if: ${{ inputs.push || github.event_name == 'push' }}
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          SHA: ${{ steps.meta.outputs.sha }}
+          DIGEST: ${{ steps.build.outputs.digest || steps.plan.outputs.digest }}
+          OVERWRITE: ${{ inputs.overwrite && 'yes' || 'no' }}
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo_path="${IMAGE#ghcr.io/}"
+          alias="sha-${SHA}"
+          mf="${RUNNER_TEMP:-/tmp}/alias-manifest.json"
+          code=000
+          for attempt in 1 2 3; do
+            token=$(printf 'user="%s:%s"\n' "$ACTOR" "$GH_TOKEN" \
+              | curl -sf --max-time 30 -K - \
+                "https://ghcr.io/token?scope=repository:${repo_path}:pull&service=ghcr.io" \
+              | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])' 2>/dev/null) || token=''
+            if [ -n "$token" ]; then
+              code=$(printf 'header="Authorization: Bearer %s"\n' "$token" \
+                | curl -s --max-time 30 -K - -o "$mf" -w '%{http_code}' \
+                -H 'Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+                "https://ghcr.io/v2/${repo_path}/manifests/${alias}") || code=000
+            else
+              code=000
+            fi
+            case "$code" in 200|404) break ;; esac
+            sleep 5
+          done
+          if [ "$code" = "200" ]; then
+            rev=$(TOKEN="$token" REPO="$repo_path" MF="$mf" python3 - <<'PY'
+          import json, os, urllib.request
+          token, repo = os.environ["TOKEN"], os.environ["REPO"]
+          accept_m = ("application/vnd.oci.image.manifest.v1+json,"
+                      "application/vnd.oci.image.index.v1+json,"
+                      "application/vnd.docker.distribution.manifest.v2+json,"
+                      "application/vnd.docker.distribution.manifest.list.v2+json")
+          accept_c = ("application/vnd.oci.image.config.v1+json,"
+                      "application/vnd.docker.container.image.v1+json")
+          def get(url, accept):
+              req = urllib.request.Request(url, headers={"Accept": accept})
+              req.add_unredirected_header("Authorization", "Bearer " + token)
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
+          m = json.load(open(os.environ["MF"]))
+          if "index" in m.get("mediaType", "") or "list" in m.get("mediaType", ""):
+              kids = m.get("manifests", [])
+              pick = next((k for k in kids
+                           if (k.get("platform") or {}).get("os") == "linux"
+                           and (k.get("platform") or {}).get("architecture") == "amd64"),
+                          kids[0] if kids else None)
+              if pick is None:
+                  raise SystemExit(1)
+              m = get("https://ghcr.io/v2/%s/manifests/%s" % (repo, pick["digest"]), accept_m)
+          c = get("https://ghcr.io/v2/%s/blobs/%s" % (repo, m["config"]["digest"]), accept_c)
+          labels = (c.get("config") or {}).get("Labels") or {}
+          print(labels.get("org.opencontainers.image.revision") or "")
+          PY
+            ) || rev=''
+            if [ "$rev" != "$SHA" ] && [ "$OVERWRITE" != "yes" ]; then
+              echo "::error::alias ${alias} points at revision ${rev:-unknown}, not ${SHA}; set overwrite=true to replace" >&2
+              exit 1
+            fi
+          elif [ "$code" != "404" ]; then
+            echo "::error::cannot inspect alias ${alias} (HTTP $code); refusing to publish blind" >&2
+            exit 1
+          fi
+          docker buildx imagetools create --prefer-index=false -t "$IMAGE:${alias}" "$IMAGE@$DIGEST"
+          echo "commit alias OK: ${IMAGE}:${alias} -> ${DIGEST}"
+
+      # A newly created GHCR package can be private while consumers have no
+      # credentials; fail the release if the chart is not anonymously pullable.
       - name: Verify image is anonymously pullable
         if: ${{ inputs.push || github.event_name == 'push' }}
         env:
@@ -471,11 +565,19 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           CHART: install/device-plugin-for-sail
           NAME: device-plugin-for-sail
+          TAG: ${{ needs.build-and-publish.outputs.tag }}
+          DIGEST: ${{ needs.build-and-publish.outputs.digest }}
+          REPO_STAMP: "${IMAGE#ghcr.io/}"
+          IMAGE: ${{ needs.build-and-publish.outputs.image }}
         run: |
           set -euo pipefail
           helm lint "$CHART"
           helm template "$NAME" "$CHART" > /dev/null
           helm package "$CHART" --version "$VERSION" --app-version "$VERSION"
+          # Validate the stamp inside the PACKAGED artifact, not just the tree.
+          helm show values "${NAME}-${VERSION}.tgz" | grep -Fxq "  repository: $REPO_STAMP"
+          helm show values "${NAME}-${VERSION}.tgz" | grep -Fxq "  tag: $TAG"
+          helm show values "${NAME}-${VERSION}.tgz" | grep -Fxq "  digest: $DIGEST"
 
       - name: Push chart and verify round-trip
         env:
@@ -491,8 +593,6 @@ jobs:
           helm pull "$OCI/$NAME" --version "$VERSION" --destination "${RUNNER_TEMP:-/tmp}/pulled"
           cmp "$archive" "${RUNNER_TEMP:-/tmp}/pulled/$archive"
 
-      # A newly created GHCR package can be private while consumers have no
-      # credentials; fail the release if the chart is not anonymously pullable.
       - name: Verify chart is anonymously pullable
         env:
           REPO_PATH: ${{ steps.meta.outputs.repo_path }}
@@ -501,6 +601,10 @@ jobs:
           set -euo pipefail
           # Anonymous (credential-free) helm pull proves public consumability.
           export HELM_REGISTRY_CONFIG=/dev/null
+          # Isolate Docker creds too: helm falls back to DOCKER_CONFIG, which
+          # would otherwise make a private package pass the anonymous check.
+          export DOCKER_CONFIG="${RUNNER_TEMP:-/tmp}/empty-docker"
+          mkdir -p "$DOCKER_CONFIG"
           dest="${RUNNER_TEMP:-/tmp}/anon"
           mkdir -p "$dest"
           ok=no
