@@ -72,6 +72,7 @@ jobs:
       chart_version: ${{ steps.t.outputs.chart_version }}
       charthash: ${{ steps.t.outputs.charthash }}
       shahash: ${{ steps.t.outputs.shahash }}
+      aliasflag: ${{ steps.t.outputs.aliasflag }}
       chart_oci: ${{ steps.t.outputs.chart_oci }}
     steps:
       - name: Validate tag and compute case-sensitive lock hash
@@ -129,6 +130,8 @@ jobs:
           hash=$(printf '%s' "$tag" | sha256sum | cut -d' ' -f1)
           charthash=$(printf '%s' "$chart_version" | sha256sum | cut -d' ' -f1)
           shahash=$(printf '%s' "$SHA" | sha256sum | cut -d' ' -f1)
+          aliasflag=no
+          if [ "$tag" = "sha-${SHA}" ]; then aliasflag=yes; fi
           chart_oci=${chart_version//+/_}
           if [[ -n "$chart_oci" && ! "$chart_oci" =~ $tag_re ]]; then
             echo "::error::encoded chart tag ${chart_oci} is not a valid OCI tag (length/charset)" >&2
@@ -141,6 +144,7 @@ jobs:
             echo "chart_version=${chart_version}"
             echo "charthash=${charthash}"
             echo "shahash=${shahash}"
+            echo "aliasflag=${aliasflag}"
             echo "chart_oci=${chart_oci}"
           } >> "$GITHUB_OUTPUT"
 
@@ -156,7 +160,7 @@ jobs:
     # displace each other's pending run and same-tag publishes serialize; dry
     # runs use a separate mode suffix so they never displace a pending publish.
     concurrency:
-      group: ${{ github.workflow }}-${{ startsWith(needs.prepare.outputs.tag, 'sha-') && needs.prepare.outputs.shahash || needs.prepare.outputs.taghash }}-${{ (inputs.push || github.event_name == 'push') && (startsWith(needs.prepare.outputs.tag, 'sha-') && 'alias' || 'publish') || 'dry' }}
+      group: ${{ github.workflow }}-${{ needs.prepare.outputs.aliasflag == 'yes' && needs.prepare.outputs.shahash || needs.prepare.outputs.taghash }}-${{ (inputs.push || github.event_name == 'push') && (needs.prepare.outputs.aliasflag == 'yes' && 'alias' || 'publish') || 'dry' }}
       cancel-in-progress: false
     steps:
       - name: Checkout repository
