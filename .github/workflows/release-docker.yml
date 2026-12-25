@@ -65,6 +65,8 @@ jobs:
       tag: ${{ steps.t.outputs.tag }}
       taghash: ${{ steps.t.outputs.taghash }}
       semver: ${{ steps.t.outputs.semver }}
+      chart_version: ${{ steps.t.outputs.chart_version }}
+      charthash: ${{ steps.t.outputs.charthash }}
     steps:
       - name: Validate tag and compute case-sensitive lock hash
         id: t
@@ -76,12 +78,27 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$INPUT_TAG" ]; then
-            tag=$INPUT_TAG
+            ref=$INPUT_TAG
           elif [ "$REF_TYPE" = "tag" ]; then
-            tag=$REF_NAME
+            ref=$REF_NAME
           else
-            tag="edge-${SHA}"
+            ref="edge-${SHA}"
           fi
+          semver_re='^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          chart_version=''
+          semver=no
+          if [[ "$ref" =~ $semver_re ]]; then
+            semver=yes
+            release=${ref#v}
+            if [[ "$release" == *+* ]]; then
+              h=$(printf '%s' "$release" | sha256sum | cut -c1-8)
+              chart_version="${release//+/-}-b${h}"
+              ref="v${chart_version}"
+            else
+              chart_version=$release
+            fi
+          fi
+          tag=$ref
           tag_re='^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$'
           if [[ ! "$tag" =~ $tag_re ]]; then
             echo "::error::invalid image tag; must match ${tag_re}" >&2
@@ -96,12 +113,13 @@ jobs:
               ;;
           esac
           hash=$(printf '%s' "$tag" | sha256sum | cut -d' ' -f1)
-          semver=no
-          if [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then semver=yes; fi
+          charthash=$(printf '%s' "$chart_version" | sha256sum | cut -d' ' -f1)
           {
             echo "tag=${tag}"
             echo "taghash=${hash}"
             echo "semver=${semver}"
+            echo "chart_version=${chart_version}"
+            echo "charthash=${charthash}"
           } >> "$GITHUB_OUTPUT"
 
   build-and-publish:
@@ -109,6 +127,7 @@ jobs:
     outputs:
       image: ${{ steps.meta.outputs.image }}
       tag: ${{ steps.meta.outputs.tag }}
+      digest: ${{ steps.build.outputs.digest || steps.plan.outputs.digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # One lock per destination tag (case-sensitive hash) so distinct tags never
@@ -207,6 +226,7 @@ jobs:
             echo "::error::cannot inspect tag ${TAG} (HTTP $code); refusing to publish blind" >&2
             exit 1
           fi
+          digest="sha256:$(sha256sum "$mf" | cut -d' ' -f1)"
           if ! status=$(TOKEN="$token" REPO="$repo_path" SHA="$SHA" MF="$mf" python3 - <<'PY'
           import json, os, urllib.request
           token, repo, want = os.environ["TOKEN"], os.environ["REPO"], os.environ["SHA"]
@@ -249,6 +269,7 @@ jobs:
           if [ "$status" = "ok" ] && [ "$OVERWRITE" != "yes" ]; then
             echo "tag ${TAG} already built from this commit; reusing as-is (no rebuild)"
             echo "plan=reuse" >> "$GITHUB_OUTPUT"
+            echo "digest=${digest}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$OVERWRITE" = "yes" ]; then
@@ -260,6 +281,7 @@ jobs:
           exit 1
 
       - name: Build and push image
+        id: build
         if: ${{ steps.plan.outputs.plan != 'reuse' }}
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -331,7 +353,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: ${{ github.workflow }}-${{ needs.prepare.outputs.taghash }}-chart
+      group: ${{ github.workflow }}-${{ needs.prepare.outputs.charthash }}-chart
       cancel-in-progress: false
     permissions:
       contents: read
@@ -351,14 +373,13 @@ jobs:
         id: meta
         env:
           OWNER: ${{ github.repository_owner }}
-          INPUT_TAG: ${{ inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
+          CHART_VERSION: ${{ needs.prepare.outputs.chart_version }}
         run: |
           set -euo pipefail
-          if [ -n "$INPUT_TAG" ]; then ref=$INPUT_TAG; else ref=$REF_NAME; fi
-          version=${ref#v}
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::release tag ${ref} is not semver (expected vX.Y.Z)" >&2
+          version=$CHART_VERSION
+          semver_re='^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if [[ ! "$version" =~ $semver_re ]]; then
+            echo "::error::chart version ${version} is not strict SemVer" >&2
             exit 1
           fi
           owner_lc=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
@@ -424,22 +445,26 @@ jobs:
         env:
           IMAGE: ${{ needs.build-and-publish.outputs.image }}
           TAG: ${{ needs.build-and-publish.outputs.tag }}
+          DIGEST: ${{ needs.build-and-publish.outputs.digest }}
           CHART: install/device-plugin-for-sail
         run: |
           set -euo pipefail
-          if [ -z "$IMAGE" ] || [ -z "$TAG" ]; then
+          if [ -z "$IMAGE" ] || [ -z "$TAG" ] || [ -z "$DIGEST" ]; then
             echo "::error::missing published image reference" >&2
             exit 1
           fi
           repo="${IMAGE#ghcr.io/}"
-          awk -v r="$repo" -v t="$TAG" '
+          awk -v r="$repo" -v t="$TAG" -v d="$DIGEST" '
             /^  repository: / && !dr { print "  repository: " r; dr=1; next }
             /^  tag: /        && !dt { print "  tag: " t;        dt=1; next }
+            /^  digest: /     && !dd { print "  digest: " d;     dd=1; next }
             { print }
-            END { if (!dr || !dt) exit 1 }
+            END { if (!dr || !dt || !dd) exit 1 }
           ' "$CHART/values.yaml" > "$CHART/values.yaml.tmp"
           mv "$CHART/values.yaml.tmp" "$CHART/values.yaml"
-          grep -n 'repository:\|tag:' "$CHART/values.yaml" | head -3
+          grep -Fxq "  repository: $repo" "$CHART/values.yaml"
+          grep -Fxq "  tag: $TAG" "$CHART/values.yaml"
+          grep -Fxq "  digest: $DIGEST" "$CHART/values.yaml"
 
       - name: Lint and package the chart
         env:
@@ -474,21 +499,17 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          code=000
+          # Anonymous (credential-free) helm pull proves public consumability.
+          export HELM_REGISTRY_CONFIG=/dev/null
+          dest="${RUNNER_TEMP:-/tmp}/anon"
+          mkdir -p "$dest"
+          ok=no
           for attempt in 1 2 3; do
-            token=$(curl -sf --max-time 30 "https://ghcr.io/token?scope=repository:${REPO_PATH}:pull&service=ghcr.io" \
-              | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])' 2>/dev/null) || token=''
-            if [ -n "$token" ]; then
-              code=$(printf 'header="Authorization: Bearer %s"\n' "$token" \
-                | curl -s --max-time 30 -K - -o /dev/null -w '%{http_code}' \
-                -H 'Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json' \
-                "https://ghcr.io/v2/${REPO_PATH}/manifests/${VERSION}") || code=000
-            fi
-            [ "$code" = "200" ] && break
+            if helm pull "oci://ghcr.io/${REPO_PATH}" --version "$VERSION" --destination "$dest" > /dev/null 2>&1; then ok=yes; break; fi
             sleep 5
           done
-          if [ "$code" != "200" ]; then
-            echo "::error::chart ${REPO_PATH}:${VERSION} is not anonymously pullable (HTTP $code). Make the GHCR package public (Package settings -> Change package visibility) and re-run." >&2
+          if [ "$ok" != "yes" ]; then
+            echo "::error::chart ${REPO_PATH}:${VERSION} is not anonymously pullable. Make the GHCR package public (Package settings -> Change package visibility), then start workflow_dispatch from the release tag ref with the same tag and overwrite_chart=true (Re-run jobs cannot set inputs)." >&2
             exit 1
           fi
           echo "anonymous chart pull OK: ${REPO_PATH}:${VERSION}"
