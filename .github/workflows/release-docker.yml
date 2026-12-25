@@ -95,21 +95,19 @@ jobs:
             semver=yes
             release=${ref#v}
             if [[ "$release" == *+* ]]; then
-              h=$(printf '%s' "$release" | sha256sum | cut -c1-8)
-              base=${release%%+*}
-              build=${release#*+}
-              norm=''
-              IFS='.' read -ra ids <<< "$build"
-              for id in "${ids[@]}"; do
-                # SemVer prerelease numeric identifiers must not have leading
-                # zeros; normalize so the encoded chart version stays valid.
-                if [[ "$id" =~ ^[0-9]+$ ]]; then id=$((10#$id)); fi
-                norm="${norm:+$norm.}$id"
-              done
-              chart_version="${base}-${norm}-b${h}"
+              # Reserved encoding namespace: build metadata becomes a
+              # "build-<hash>" prerelease, so it can never collide with a
+              # literal prerelease tag (prepare rejects literals in this
+              # namespace) and never produces numeric leading-zero identifiers.
+              h=$(printf '%s' "$release" | sha256sum | cut -c1-12)
+              chart_version="${release%%+*}-build-${h}"
               ref="v${chart_version}"
             else
               chart_version=$release
+              if [[ "$chart_version" == *-build-* ]]; then
+                echo "::error::prerelease namespace 'build-' is reserved for build-metadata encoding" >&2
+                exit 1
+              fi
             fi
           fi
           tag=$ref
@@ -599,11 +597,14 @@ jobs:
         run: |
           set -euo pipefail
           # Anonymous (credential-free) helm pull proves public consumability.
-          export HELM_REGISTRY_CONFIG=/dev/null
-          # Isolate Docker creds too: helm falls back to DOCKER_CONFIG, which
-          # would otherwise make a private package pass the anonymous check.
-          export DOCKER_CONFIG="${RUNNER_TEMP:-/tmp}/empty-docker"
-          mkdir -p "$DOCKER_CONFIG"
+          # Point BOTH helm and docker at empty temporary configurations so no
+          # earlier GHCR login can leak into the anonymous check.
+          anon_cfg="${RUNNER_TEMP:-/tmp}/anon-cfg"
+          mkdir -p "$anon_cfg/docker"
+          printf '{}' > "$anon_cfg/registry.json"
+          printf '{}' > "$anon_cfg/docker/config.json"
+          export HELM_REGISTRY_CONFIG="$anon_cfg/registry.json"
+          export DOCKER_CONFIG="$anon_cfg/docker"
           dest="${RUNNER_TEMP:-/tmp}/anon"
           mkdir -p "$dest"
           ok=no
