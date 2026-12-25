@@ -385,6 +385,11 @@ jobs:
               echo "::error::alias ${alias} points at revision ${rev:-unknown}, not ${SHA}; set overwrite=true to replace" >&2
               exit 1
             fi
+            alias_digest="sha256:$(sha256sum "$mf" | cut -d' ' -f1)"
+            if [ "$rev" = "$SHA" ] && [ "$alias_digest" != "$DIGEST" ] && [ "$OVERWRITE" != "yes" ]; then
+              echo "reusing existing commit alias ${alias} (${alias_digest}); not moving it without overwrite=true"
+              exit 0
+            fi
           elif [ "$code" != "404" ]; then
             echo "::error::cannot inspect alias ${alias} (HTTP $code); refusing to publish blind" >&2
             exit 1
