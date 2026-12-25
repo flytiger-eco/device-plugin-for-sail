@@ -130,6 +130,10 @@ jobs:
           charthash=$(printf '%s' "$chart_version" | sha256sum | cut -d' ' -f1)
           shahash=$(printf '%s' "$SHA" | sha256sum | cut -d' ' -f1)
           chart_oci=${chart_version//+/_}
+          if [[ -n "$chart_oci" && ! "$chart_oci" =~ $tag_re ]]; then
+            echo "::error::encoded chart tag ${chart_oci} is not a valid OCI tag (length/charset)" >&2
+            exit 1
+          fi
           {
             echo "tag=${tag}"
             echo "taghash=${hash}"
@@ -152,7 +156,7 @@ jobs:
     # displace each other's pending run and same-tag publishes serialize; dry
     # runs use a separate mode suffix so they never displace a pending publish.
     concurrency:
-      group: ${{ github.workflow }}-${{ needs.prepare.outputs.taghash }}-${{ (inputs.push || github.event_name == 'push') && 'publish' || 'dry' }}
+      group: ${{ github.workflow }}-${{ startsWith(needs.prepare.outputs.tag, 'sha-') && needs.prepare.outputs.shahash || needs.prepare.outputs.taghash }}-${{ (inputs.push || github.event_name == 'push') && (startsWith(needs.prepare.outputs.tag, 'sha-') && 'alias' || 'publish') || 'dry' }}
       cancel-in-progress: false
     steps:
       - name: Checkout repository
@@ -640,9 +644,13 @@ jobs:
                            and (k.get("platform") or {}).get("architecture") == "amd64"),
                           kids[0] if kids else None)
               if pick is None:
-                  raise SystemExit(1)
+                  print("bad")
+                  raise SystemExit(0)
               m = get("https://ghcr.io/v2/%s/manifests/%s" % (repo, pick["digest"]), accept_m)
           c = get("https://ghcr.io/v2/%s/blobs/%s" % (repo, m["config"]["digest"]), accept_c)
+          if c.get("os") != "linux" or c.get("architecture") != "amd64":
+              print("bad")
+              raise SystemExit(0)
           labels = (c.get("config") or {}).get("Labels") or {}
           print(labels.get("org.opencontainers.image.revision") or "")
           PY
@@ -650,7 +658,11 @@ jobs:
               echo "::error::failed to inspect alias ${alias} (registry read error); refusing to publish blind" >&2
               exit 1
             fi
-            if [ "$rev" != "$SHA" ] && [ "$OVERWRITE" != "yes" ]; then
+            if [ "$rev" = "bad" ] && [ "$OVERWRITE" != "yes" ]; then
+              echo "::error::alias ${alias} has no linux/amd64 image; set overwrite=true to replace" >&2
+              exit 1
+            fi
+            if [ "$rev" != "$SHA" ] && [ "$rev" != "bad" ] && [ "$OVERWRITE" != "yes" ]; then
               echo "::error::alias ${alias} points at revision ${rev:-unknown}, not ${SHA}; set overwrite=true to replace" >&2
               exit 1
             fi
