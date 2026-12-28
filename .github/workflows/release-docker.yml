@@ -1,8 +1,8 @@
 name: Release Docker Image
 
 # Build the device-plugin image (root Dockerfile) for linux/amd64 and publish
-# it to GitHub Packages (ghcr.io) with the built-in GITHUB_TOKEN, mirroring the
-# sglang-for-sail release-docker flow. Helm charts are published too.
+# it, together with its Helm chart, to GitHub Packages (ghcr.io) using the
+# built-in GITHUB_TOKEN.
 #
 # Release tags may carry SemVer build metadata; '+' is encoded into a
 # collision-safe prerelease suffix for OCI image/chart tags. Every release also
