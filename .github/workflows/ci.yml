@@ -88,3 +88,7 @@ jobs:
             exit 1
           fi
           helm template t "$chart" | grep -q 'kind: ConfigMap'
+          helm template t "$chart" --namespace custom --show-only templates/configmap.yaml | grep -q 'namespace: "custom"'
+          helm template t "$chart" --namespace custom --show-only templates/rbac.yaml | grep -cE 'namespace: "?custom"?' | grep -q '^5$'
+          helm template t "$chart" --namespace custom --set partitionTable.namespace=kube-system --show-only templates/configmap.yaml | grep -q 'namespace: "kube-system"'
+          helm template t "$chart" --namespace custom --set partitionTable.namespace=0 --show-only templates/configmap.yaml | grep -q 'namespace: "0"'

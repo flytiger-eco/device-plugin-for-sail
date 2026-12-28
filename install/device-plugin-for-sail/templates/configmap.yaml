@@ -685,5 +685,5 @@ data:
 kind: ConfigMap
 metadata:
   name: ppu-topology-config
-  namespace: kube-system
+  namespace: {{ .Values.partitionTable.namespace | toString | default .Release.Namespace | quote }}
 {{- end}}

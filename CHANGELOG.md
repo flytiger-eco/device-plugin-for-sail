@@ -16,9 +16,11 @@ builds, and documented public contracts.
 - Helm chart values: `resourceSuffix` (canary coexistence with the production
   plugin), `runtimeLibraries.hostPath`/`mountPath` (read-only mount of the
   node's T-Head SAIL SDK libraries + `LD_LIBRARY_PATH`), `nodeSelector` (pin a
-  release to specific nodes) and `partitionTable.create` (skip creating the
-  shared `kube-system/ppu-topology-config` ConfigMap when another release or
-  the production plugin already owns it).
+  release to specific nodes), `partitionTable.create` (skip creating the
+  `ppu-topology-config` ConfigMap when another release or the production plugin
+  already owns it in that namespace) and `partitionTable.namespace` (namespace
+  of the ConfigMap, default the release namespace; `kube-system` shares a
+  production-owned table).
 - Startup validation of `RESOURCE_SUFFIX` and the (suffix-scoped) CDI vendor
   against a safe charset; the SAIL and IMEX spec generators reject unsafe
   vendors before any file is written or removed, so a misconfigured suffix can

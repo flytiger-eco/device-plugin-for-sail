@@ -102,9 +102,12 @@ libraries. Other useful values:
   `t-head.cn-canary_*.json` CDI specs so a canary release coexists with the
   production plugin on the same node.
 - `nodeSelector` — extra nodeSelector entries, e.g. to pin a canary to one node.
-- `partitionTable.create=false` — skip creating `kube-system/ppu-topology-config`
-  when another release or the production plugin already owns it (the plugin still
-  reads it).
+- `partitionTable.create=false` — skip creating the `ppu-topology-config` ConfigMap
+  when another release or the production plugin already owns it in
+  `partitionTable.namespace` (the plugin still reads it there).
+- `partitionTable.namespace` — namespace of the `ppu-topology-config` ConfigMap;
+  empty (default) = the release namespace; set `kube-system` to share a
+  production-owned table across namespaces.
 
 The chart uses fixed resource names (DaemonSet, ServiceAccount, ClusterRole), so
 install **one Helm release per cluster**. To run a canary alongside a Helm-managed
@@ -112,7 +115,8 @@ production plugin, deploy the standalone DaemonSet manifest with `RESOURCE_SUFFI
 instead of a second chart release.
 
 > **Preferred allocation**: with `ENABLE_PREFERRED_TOPOLOGY=true`, partition-table
-> clique selection reads the `kube-system/ppu-topology-config` ConfigMap
+> clique selection reads the `ppu-topology-config` ConfigMap in
+> `partitionTable.namespace` (default: the release namespace)
 > (`DeviceManagerConf`). The Helm chart can create it; for the standalone DaemonSet,
 > provide it yourself. Without it, selection gracefully falls back to NUMA grouping.
 
@@ -147,7 +151,9 @@ allocation, returns a topologically aligned device set:
   the driver's per-device procfs information and `/sys/bus/pci/devices/*/numa_node`); the
   plugin prefers a single NUMA group that fits the request, honoring `must_include` devices.
 - **Partition-table refinement** — for whole-device resources, if the
-  `kube-system/ppu-topology-config` ConfigMap provides a `modelsToPartitionTable` for the
+  `ppu-topology-config` ConfigMap (in `partitionTable.namespace`, default the
+  release namespace; the plugin reads it from `PARTITION_TABLE_NAMESPACE`, which
+  the chart sets to the same namespace) provides a `modelsToPartitionTable` for the
   local SAIL model (node label `t-head.cn/ppu_name`), the plugin selects the
   highest-scoring partition (by `allocationScore`, then `ringBusBandwidth`) whose device
   indices are available. MIG resources fall back to NUMA grouping.

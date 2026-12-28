@@ -20,6 +20,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
@@ -321,5 +322,26 @@ func TestScopedCDIVendorTraversalRejected(t *testing.T) {
 	vendor := scopedCDIVendor("t-head.cn", "/../../../../victim")
 	if err := cdifile.ValidateVendor(vendor); err == nil {
 		t.Fatalf("scoped vendor %q passed validation, want error", vendor)
+	}
+}
+
+func TestLoadPartitionTableNamespace(t *testing.T) {
+	conf := `{"gpu":{"modelsToPartitionTable":{"SAIL-ZW810":{"1":[{"minors":[0],"allocationScore":1}]}}}}`
+	mk := func(ns string) *fake.Clientset {
+		return fake.NewSimpleClientset(&v1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "ppu-topology-config", Namespace: ns},
+			Data:       map[string]string{"DeviceManagerConf": conf},
+		})
+	}
+	t.Setenv("PARTITION_TABLE_NAMESPACE", "custom-ns")
+	if table := loadPartitionTable(mk("custom-ns")); table == nil {
+		t.Fatal("expected partition table from PARTITION_TABLE_NAMESPACE")
+	}
+	if table := loadPartitionTable(mk("kube-system")); table != nil {
+		t.Fatal("must not read kube-system when PARTITION_TABLE_NAMESPACE is set")
+	}
+	t.Setenv("PARTITION_TABLE_NAMESPACE", "")
+	if table := loadPartitionTable(mk("kube-system")); table == nil {
+		t.Fatal("default namespace must stay kube-system")
 	}
 }

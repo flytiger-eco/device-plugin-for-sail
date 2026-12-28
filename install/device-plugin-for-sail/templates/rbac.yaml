@@ -34,14 +34,14 @@ subjects:
     name: device-plugin-for-sail
     namespace: {{ .Release.Namespace }}
 ---
-# The plugin only reads the partition-table ConfigMap kube-system/ppu-topology-config
-# (preferred-allocation topology). The ConfigMap always lives in kube-system
-# (see configmap.yaml), regardless of the release namespace.
+# The plugin only reads the partition-table ConfigMap ppu-topology-config
+# (preferred-allocation topology) in partitionTable.namespace (see configmap.yaml);
+# the Role/RoleBinding below grant that namespace-scoped read to the plugin SA.
 kind: Role
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: device-plugin-for-sail
-  namespace: kube-system
+  namespace: {{ .Values.partitionTable.namespace | toString | default .Release.Namespace | quote }}
 rules:
   - apiGroups: [""]
     resources: ["configmaps"]
@@ -52,7 +52,7 @@ kind: RoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: device-plugin-for-sail
-  namespace: kube-system
+  namespace: {{ .Values.partitionTable.namespace | toString | default .Release.Namespace | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

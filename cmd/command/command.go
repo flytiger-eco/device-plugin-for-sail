@@ -434,13 +434,19 @@ func validateResourceSuffix(suffix string) error {
 	return nil
 }
 
-// loadPartitionTable reads DeviceManagerConf from the kube-system/ppu-topology-config
-// ConfigMap and parses it into a partition table. Any failure returns nil, which
-// disables partition selection and falls back to NUMA grouping.
+// loadPartitionTable reads DeviceManagerConf from the ppu-topology-config
+// ConfigMap in PARTITION_TABLE_NAMESPACE (default kube-system, matching the
+// production convention) and parses it into a partition table. Any failure
+// returns nil, which disables partition selection and falls back to NUMA
+// grouping.
 func loadPartitionTable(clientset kubernetes.Interface) manage.PartitionTable {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cm, err := clientset.CoreV1().ConfigMaps("kube-system").Get(ctx, "ppu-topology-config", metav1.GetOptions{})
+	ns := os.Getenv("PARTITION_TABLE_NAMESPACE")
+	if ns == "" {
+		ns = "kube-system"
+	}
+	cm, err := clientset.CoreV1().ConfigMaps(ns).Get(ctx, "ppu-topology-config", metav1.GetOptions{})
 	if err != nil {
 		log.Warningf("[PreferredTopo] failed to get ppu-topology-config: %v; partition selection disabled", err)
 		return nil

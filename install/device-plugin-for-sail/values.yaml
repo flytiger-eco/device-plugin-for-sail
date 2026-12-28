@@ -74,11 +74,16 @@ cdi:
   enabled: false
   vendor: "t-head.cn"
 
-# The partition-table ConfigMap (kube-system/ppu-topology-config) is shared
-# cluster state. Only one release should create it; set create=false when a
-# production plugin or another release already owns it (the plugin still reads
-# it through the namespace-scoped Role). Requires global.enablePreferredTopology.
+# The partition-table ConfigMap (ppu-topology-config) lives in
+# partitionTable.namespace (default: the release namespace). Set
+# partitionTable.namespace=kube-system to share a production-owned table; set
+# create=false when another release or the production plugin already owns it in
+# that namespace (the plugin still reads it through the namespace-scoped Role).
+# Requires global.enablePreferredTopology.
 partitionTable:
+  # Namespace of the ppu-topology-config ConfigMap; empty = release namespace.
+  # Keep a string (use --set-string); numeric --set values are coerced by Helm.
+  namespace: ""
   create: true
 
 livenessProbe:
