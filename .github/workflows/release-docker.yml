@@ -71,8 +71,6 @@ jobs:
       semver: ${{ steps.t.outputs.semver }}
       chart_version: ${{ steps.t.outputs.chart_version }}
       charthash: ${{ steps.t.outputs.charthash }}
-      shahash: ${{ steps.t.outputs.shahash }}
-      aliasflag: ${{ steps.t.outputs.aliasflag }}
       chart_oci: ${{ steps.t.outputs.chart_oci }}
     steps:
       - name: Validate tag and compute case-sensitive lock hash
@@ -135,9 +133,6 @@ jobs:
           fi
           hash=$(printf '%s' "$tag" | sha256sum | cut -d' ' -f1)
           charthash=$(printf '%s' "$chart_version" | sha256sum | cut -d' ' -f1)
-          shahash=$(printf '%s' "$SHA" | sha256sum | cut -d' ' -f1)
-          aliasflag=no
-          if [ "$tag" = "sha-${SHA}" ]; then aliasflag=yes; fi
           chart_oci=${chart_version//+/_}
           if [[ -n "$chart_oci" && ! "$chart_oci" =~ $tag_re ]]; then
             echo "::error::encoded chart tag ${chart_oci} is not a valid OCI tag (length/charset)" >&2
@@ -149,8 +144,6 @@ jobs:
             echo "semver=${semver}"
             echo "chart_version=${chart_version}"
             echo "charthash=${charthash}"
-            echo "shahash=${shahash}"
-            echo "aliasflag=${aliasflag}"
             echo "chart_oci=${chart_oci}"
           } >> "$GITHUB_OUTPUT"
 
