@@ -36,6 +36,7 @@ jobs:
     outputs:
       sha: ${{ steps.r.outputs.sha }}
       ok: ${{ steps.r.outputs.ok }}
+      src_event: ${{ steps.r.outputs.src_event }}
     steps:
       - name: Resolve release commit and build-job outcome
         id: r
@@ -58,7 +59,7 @@ jobs:
           fi
           # filter=all + pagination: a rerun of only the chart job must still
           # see the successful build-and-publish job from the earlier attempt.
-          ok=$(gh api --paginate --slurp "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" | jq '[.[].jobs[] | select(.name == "build-and-publish")] | sort_by(.started_at) | last | .conclusion // "none"')
+          ok=$(gh api --paginate --slurp "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" | jq -r '[.[].jobs[] | select(.name == "build-and-publish")] | sort_by(.started_at) | last | .conclusion // "none"')
           if [ "$ok" != "success" ]; then
             echo "build-and-publish job conclusion=$ok; nothing to reconcile"
             ok=no
@@ -68,6 +69,7 @@ jobs:
           {
             echo "sha=$sha"
             echo "ok=$ok"
+            echo "src_event=$event"
           } >> "$GITHUB_OUTPUT"
 
   alias:
@@ -87,18 +89,19 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
           SHA: ${{ needs.resolve.outputs.sha }}
           EVENT: ${{ github.event_name }}
+          SRC_EVENT: ${{ needs.resolve.outputs.src_event }}
         run: |
           set -euo pipefail
           dest="${RUNNER_TEMP:-/tmp}/digest"
           mkdir -p "$dest"
-          n=$(gh api --paginate --slurp "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" | jq "[.[].artifacts[] | select(.name == \"release-digest-$SHA\")] | length")
+          n=$(gh api --paginate --slurp "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" | jq "[.[].artifacts[] | select(.name == \"release-digest-$SHA\" and .expired == false)] | length")
           if [ "$n" -gt 0 ]; then
-            url=$(gh api --paginate --slurp "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" | jq -r "[.[].artifacts[] | select(.name == \"release-digest-$SHA\")] | last | .archive_download_url")
+            url=$(gh api --paginate --slurp "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" | jq -r "[.[].artifacts[] | select(.name == \"release-digest-$SHA\" and .expired == false)] | last | .archive_download_url")
             curl -sfL --max-time 60 -H "Authorization: Bearer $GH_TOKEN" "$url" -o "$dest/a.zip"
             unzip -o -q "$dest/a.zip" -d "$dest"
             echo "have=yes" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = "workflow_dispatch" ]; then
-            echo "::error::digest artifact for release run $RUN_ID is unavailable (expired or deleted); manual reconciliation cannot proceed" >&2
+          elif [ "$EVENT" = "workflow_dispatch" ] || [ "$SRC_EVENT" = "push" ]; then
+            echo "::error::digest artifact for release run $RUN_ID is unavailable (expired or deleted); a published release must be repairable, reconciliation cannot proceed" >&2
             exit 1
           else
             echo "no digest artifact (build-only dry run); nothing to reconcile"
