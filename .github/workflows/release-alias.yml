@@ -45,10 +45,17 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if [ -n "$HEAD_SHA" ]; then
-            sha=$HEAD_SHA
-          else
-            sha=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .head_sha)
+          run=$(gh api "repos/$REPO/actions/runs/$RUN_ID")
+          name=$(printf '%s' "$run" | jq -r .name)
+          concl=$(printf '%s' "$run" | jq -r .conclusion)
+          event=$(printf '%s' "$run" | jq -r .event)
+          headrepo=$(printf '%s' "$run" | jq -r .head_repository.full_name)
+          sha=$(printf '%s' "$run" | jq -r .head_sha)
+          if [ "$name" != "Release Docker Image" ] || [ "$concl" != "success" ] || \
+             { [ "$event" != "push" ] && [ "$event" != "workflow_dispatch" ]; } || \
+             [ "$headrepo" != "$REPO" ]; then
+            echo "::error::release run $RUN_ID is not a trusted successful same-repository push/dispatch run" >&2
+            exit 1
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
@@ -61,9 +68,21 @@ jobs:
       group: ${{ format('alias-{0}-{1}', github.repository, needs.resolve.outputs.sha) }}
       cancel-in-progress: false
     steps:
+      - name: Check digest artifact presence
+        id: pres
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          n=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --jq "[.artifacts[] | select(.name == \"release-digest-$SHA\")] | length")
+          if [ "$n" -gt 0 ]; then echo "present=yes" >> "$GITHUB_OUTPUT"; else echo "present=no" >> "$GITHUB_OUTPUT"; fi
+
       - name: Download release digest artifact
         id: dl
-        continue-on-error: true
+        if: ${{ steps.pres.outputs.present == 'yes' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
@@ -72,15 +91,15 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Skip when no digest was published (build-only dry run)
-        if: ${{ steps.dl.outcome != 'success' }}
+        if: ${{ steps.pres.outputs.present != 'yes' }}
         run: echo "no digest artifact for this release run; nothing to reconcile"
 
       - name: Set up Docker Buildx
-        if: ${{ steps.dl.outcome == 'success' }}
+        if: ${{ steps.pres.outputs.present == 'yes' }}
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GitHub Packages
-        if: ${{ steps.dl.outcome == 'success' }}
+        if: ${{ steps.pres.outputs.present == 'yes' }}
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
@@ -88,7 +107,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Ensure commit-addressed image alias
-        if: ${{ steps.dl.outcome == 'success' }}
+        if: ${{ steps.pres.outputs.present == 'yes' }}
         env:
           OWNER: ${{ github.repository_owner }}
           SHA: ${{ needs.resolve.outputs.sha }}
