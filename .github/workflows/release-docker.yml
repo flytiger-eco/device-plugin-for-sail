@@ -107,8 +107,8 @@ jobs:
               ref="v${release%%+*}-build-${h}"
             else
               chart_version=$release
-              if [[ "$chart_version" == *-build-* ]]; then
-                echo "::error::prerelease namespace 'build-' is reserved for build-metadata encoding" >&2
+              if [[ "$chart_version" =~ -build-[0-9a-f]{12}$ ]]; then
+                echo "::error::prerelease suffix 'build-<12hex>' is reserved for build-metadata encoding" >&2
                 exit 1
               fi
             fi
@@ -572,6 +572,10 @@ jobs:
     if: ${{ inputs.push || github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # GitHub keeps at most one pending run per group: a third concurrent
+    # same-alias request replaces the oldest pending run (platform semantics,
+    # even with cancel-in-progress: false). Do not dispatch the same alias
+    # concurrently; running writes are never cancelled.
     concurrency:
       group: ${{ github.workflow }}-${{ needs.prepare.outputs.shahash }}-alias
       cancel-in-progress: false
