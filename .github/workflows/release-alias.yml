@@ -1,10 +1,10 @@
 name: Reconcile commit image alias
 
-# Decoupled from the release run: a dropped pending alias job can never cancel a
-# release whose image/chart already published. Runs after each successful
-# release (workflow_run) and manually; serialized per commit SHA. Idempotent:
-# re-running repairs a missing alias; an existing same-revision, same-platform
-# alias is reused unless overwrite=true.
+# Decoupled from the release run so a dropped pending alias job can never cancel
+# a release whose image/chart already published. Only trusted same-repository
+# push/dispatch release runs are reconciled; build-only dry runs (no digest
+# artifact) skip cleanly. Serialized by a workflow-independent, destination-keyed
+# lock shared with direct sha-<commit> publishes in the release workflow.
 on:
   workflow_run:
     workflows: ["Release Docker Image"]
@@ -27,36 +27,60 @@ permissions:
   actions: read
 
 jobs:
-  alias:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+  resolve:
+    # Trust only successful push/dispatch runs from this repository (never fork
+    # pull_request runs), and resolve the RELEASE run's commit, not this run's.
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # GitHub keeps at most one pending run per group; overlapping reconciles of
-    # the same commit serialize here and never affect the release run itself.
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.sha }}-alias
-      cancel-in-progress: false
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.r.outputs.sha }}
     steps:
-      - name: Resolve target commit
-        id: target
+      - name: Resolve release commit
+        id: r
         env:
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          echo "sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          if [ -n "$HEAD_SHA" ]; then
+            sha=$HEAD_SHA
+          else
+            sha=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .head_sha)
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
+  alias:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Identical lock string to the release workflow's direct sha- publishes.
+    concurrency:
+      group: ${{ format('alias-{0}-{1}', github.repository, needs.resolve.outputs.sha) }}
+      cancel-in-progress: false
+    steps:
       - name: Download release digest artifact
+        id: dl
+        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
-          name: release-digest-${{ steps.target.outputs.sha }}
+          name: release-digest-${{ needs.resolve.outputs.sha }}
           path: ${{ runner.temp }}/digest
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Skip when no digest was published (build-only dry run)
+        if: ${{ steps.dl.outcome != 'success' }}
+        run: echo "no digest artifact for this release run; nothing to reconcile"
+
       - name: Set up Docker Buildx
+        if: ${{ steps.dl.outcome == 'success' }}
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GitHub Packages
+        if: ${{ steps.dl.outcome == 'success' }}
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
@@ -64,9 +88,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Ensure commit-addressed image alias
+        if: ${{ steps.dl.outcome == 'success' }}
         env:
           OWNER: ${{ github.repository_owner }}
-          SHA: ${{ steps.target.outputs.sha }}
+          SHA: ${{ needs.resolve.outputs.sha }}
           OVERWRITE: ${{ inputs.overwrite && 'yes' || 'no' }}
           ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

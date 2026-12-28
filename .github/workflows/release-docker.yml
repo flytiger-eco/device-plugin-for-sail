@@ -160,7 +160,7 @@ jobs:
     # displace each other's pending run and same-tag publishes serialize; dry
     # runs use a separate mode suffix so they never displace a pending publish.
     concurrency:
-      group: ${{ github.workflow }}-${{ needs.prepare.outputs.aliasflag == 'yes' && needs.prepare.outputs.shahash || needs.prepare.outputs.taghash }}-${{ (inputs.push || github.event_name == 'push') && (needs.prepare.outputs.aliasflag == 'yes' && 'alias' || 'publish') || 'dry' }}
+      group: ${{ needs.prepare.outputs.aliasflag == 'yes' && format('alias-{0}-{1}', github.repository, github.sha) || format('{0}-{1}-{2}', github.workflow, needs.prepare.outputs.taghash, (inputs.push || github.event_name == 'push') && 'publish' || 'dry') }}
       cancel-in-progress: false
     steps:
       - name: Checkout repository
@@ -341,6 +341,7 @@ jobs:
           name: release-digest-${{ github.sha }}
           path: ${{ runner.temp }}/release-digest.txt
           retention-days: 30
+          overwrite: true
 
       - name: Verify image is anonymously pullable
         if: ${{ inputs.push || github.event_name == 'push' }}
