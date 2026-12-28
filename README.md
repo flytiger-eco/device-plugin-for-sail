@@ -344,3 +344,10 @@ with `dlopen` at runtime only.
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE).
+
+## Chart image pinning
+
+Released charts set `image.digest` to the exact published image digest; a
+nonempty `image.digest` overrides `image.tag`. To deploy a different image, clear
+`image.digest` (set `""`) and set `image.repository`/`image.tag`, or set
+`image.repository` and `image.digest` together.

@@ -9,6 +9,10 @@ global:
 image:
   repository: flytiger-eco/device-plugin-for-sail
   tag: v1.0.0
+  # digest pins the exact released image and OVERRIDES tag when nonempty.
+  # Clear it ("") to select by tag, or set repository+digest together when
+  # switching to a different image.
+  digest: ""
 
 # Suffix appended to the resource name, socket, plugin name and CDI vendor so
 # a canary release can coexist with the production plugin on the same node
