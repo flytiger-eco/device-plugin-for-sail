@@ -93,3 +93,5 @@ jobs:
           helm template t "$chart" --namespace custom --set partitionTable.namespace=kube-system --show-only templates/configmap.yaml | grep -q 'namespace: "kube-system"'
           helm template t "$chart" --namespace custom --set partitionTable.namespace=0 --show-only templates/configmap.yaml | grep -q 'namespace: "0"'
           helm template t "$chart" --namespace custom --set partitionTable.namespace=null --show-only templates/configmap.yaml | grep -q 'namespace: "custom"'
+          helm template t "$chart" --namespace custom | grep -A1 'name: PARTITION_TABLE_NAMESPACE' | grep -q 'value: "custom"'
+          helm template t "$chart" --namespace custom --set partitionTable.namespace=kube-system | grep -A1 'name: PARTITION_TABLE_NAMESPACE' | grep -q 'value: "kube-system"'

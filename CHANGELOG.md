@@ -20,7 +20,12 @@ builds, and documented public contracts.
   `ppu-topology-config` ConfigMap when another release or the production plugin
   already owns it in that namespace) and `partitionTable.namespace` (namespace
   of the ConfigMap, default the release namespace; `kube-system` shares a
-  production-owned table).
+  production-owned table). Upgrades from releases whose ConfigMap lived in
+  `kube-system` should set `partitionTable.namespace=kube-system` until the
+  table and all consumers migrate, and must select an image containing this
+  change (clear/replace `image.digest` and set a new `image.tag` when using
+  `--reuse-values`), since pre-change binaries ignore
+  `PARTITION_TABLE_NAMESPACE`.
 - Startup validation of `RESOURCE_SUFFIX` and the (suffix-scoped) CDI vendor
   against a safe charset; the SAIL and IMEX spec generators reject unsafe
   vendors before any file is written or removed, so a misconfigured suffix can

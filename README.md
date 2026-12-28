@@ -109,6 +109,18 @@ libraries. Other useful values:
   empty (default) = the release namespace; set `kube-system` to share a
   production-owned table across namespaces.
 
+**Upgrading from a release whose ConfigMap lived in `kube-system`:** until the
+table and all its consumers (standalone manifests, other releases) have
+migrated, set `partitionTable.namespace=kube-system` on the upgrade so the
+upgraded plugin keeps reading the existing table; with `create=true` in another
+namespace Helm would delete its old `kube-system` ConfigMap, and with
+`create=false` the plugin would read the release namespace and silently fall
+back to NUMA grouping. Also upgrade to an image that contains this change
+(the pre-change binary ignores `PARTITION_TABLE_NAMESPACE`): when using
+`helm upgrade --reuse-values`, explicitly clear `image.digest` (or set it to the
+new image's digest) and set `image.tag` to a release containing this fix,
+otherwise the preserved old digest keeps the old binary.
+
 The chart uses fixed resource names (DaemonSet, ServiceAccount, ClusterRole), so
 install **one Helm release per cluster**. To run a canary alongside a Helm-managed
 production plugin, deploy the standalone DaemonSet manifest with `RESOURCE_SUFFIX`
