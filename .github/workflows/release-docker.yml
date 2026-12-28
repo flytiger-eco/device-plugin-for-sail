@@ -104,7 +104,9 @@ jobs:
               # namespace) and never produces numeric leading-zero identifiers.
               h=$(printf '%s' "$release" | sha256sum | cut -c1-12)
               chart_version=$release
-              ref="v${release%%+*}-build-${h}"
+              img_base=${release%%+*}
+              img_base=${img_base:0:100}
+              ref="v${img_base}-build-${h}"
             else
               chart_version=$release
               if [[ "$chart_version" =~ -build-[0-9a-f]{12}$ ]]; then
@@ -127,6 +129,10 @@ jobs:
               fi
               ;;
           esac
+          if [ "$tag" = "sha-${SHA}" ]; then
+            echo "::error::commit aliases are managed by the reconciliation workflow; dispatch a release tag instead" >&2
+            exit 1
+          fi
           hash=$(printf '%s' "$tag" | sha256sum | cut -d' ' -f1)
           charthash=$(printf '%s' "$chart_version" | sha256sum | cut -d' ' -f1)
           shahash=$(printf '%s' "$SHA" | sha256sum | cut -d' ' -f1)
@@ -160,7 +166,7 @@ jobs:
     # displace each other's pending run and same-tag publishes serialize; dry
     # runs use a separate mode suffix so they never displace a pending publish.
     concurrency:
-      group: ${{ (needs.prepare.outputs.aliasflag == 'yes' && (inputs.push || github.event_name == 'push')) && format('alias-{0}-{1}', github.repository, github.sha) || format('{0}-{1}-{2}', github.workflow, needs.prepare.outputs.taghash, (inputs.push || github.event_name == 'push') && 'publish' || 'dry') }}
+      group: ${{ format('{0}-{1}-{2}', github.workflow, needs.prepare.outputs.taghash, (inputs.push || github.event_name == 'push') && 'publish' || 'dry') }}
       cancel-in-progress: false
     steps:
       - name: Checkout repository
