@@ -53,3 +53,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "device-plugin-for-sail.imagePrefix" -}}
 {{- .Values.global.imagePrefix }}
 {{- end }}
+
+{{/*
+Namespace of the partition-table ConfigMap: partitionTable.namespace, falling
+back to the release namespace. nil/missing (e.g. helm upgrade --reuse-values
+with old values) normalizes to empty BEFORE toString so it cannot render the
+literal "<nil>"; numeric strings such as "0" are preserved.
+*/}}
+{{- define "device-plugin-for-sail.partitionNamespace" -}}
+{{- $ns := .Values.partitionTable.namespace -}}
+{{- if kindIs "invalid" $ns -}}{{- $ns = "" -}}{{- end -}}
+{{- $ns | toString | default .Release.Namespace | quote -}}
+{{- end -}}

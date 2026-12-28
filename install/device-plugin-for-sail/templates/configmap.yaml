@@ -685,5 +685,5 @@ data:
 kind: ConfigMap
 metadata:
   name: ppu-topology-config
-  namespace: {{ .Values.partitionTable.namespace | toString | default .Release.Namespace | quote }}
+  namespace: {{ include "device-plugin-for-sail.partitionNamespace" . }}
 {{- end}}
