@@ -29,6 +29,10 @@ resourceSuffix: ""
 #     kubernetes.io/hostname: node-1
 nodeSelector: {}
 
+# Pod affinity. Empty by default: the chart ships placement-neutral and the
+# deploying side (e.g. the sail-infra-stack bundle) supplies constraints.
+affinity: {}
+
 # When true, this component ignores the umbrella chart's stack-level
 # global.nodeSelector / global.nodeAffinity placement values entirely.
 ignoreGlobalNodePlacement: false

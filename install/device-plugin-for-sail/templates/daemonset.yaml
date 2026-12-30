@@ -16,24 +16,10 @@ spec:
       nodeSelector:
         {{- . | nindent 8 }}
       {{- end }}
+      {{- with include "device-plugin-for-sail.stackAffinity" . }}
       affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: t-head.cn/ppu.schedule
-                    operator: In
-                    values:
-                      - "true"
-                  {{- with include "device-plugin-for-sail.stackNodeAffinityExprs" . }}
-                    {{- . | nindent 18 }}
-                  {{- end }}
-              - matchExpressions:
-                  - key: t-head.cn/ppu_name
-                    operator: Exists
-                  {{- with include "device-plugin-for-sail.stackNodeAffinityExprs" . }}
-                    {{- . | nindent 18 }}
-                  {{- end }}
+        {{- . | nindent 8 }}
+      {{- end }}
       priorityClassName: "system-node-critical"
       # No hostNetwork/hostPID/hostIPC: the plugin talks to the kubelet over a
       # unix socket and to the API server over the pod network using its
