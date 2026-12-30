@@ -29,12 +29,26 @@ resourceSuffix: ""
 #     kubernetes.io/hostname: node-1
 nodeSelector: {}
 
-# Pod affinity. Empty by default: the chart ships placement-neutral and the
-# deploying side (e.g. the sail-infra-stack bundle) supplies constraints.
-affinity: {}
+# Pod affinity. Defaults to the required SAIL node affinity so standalone
+# installs stay on SAIL nodes; stack-level global.nodeAffinity expressions are
+# AND-ed into every term and local values win. Set to {} only when the
+# deploying side (e.g. the sail-infra-stack bundle) supplies all constraints.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: t-head.cn/ppu.schedule
+              operator: In
+              values:
+                - "true"
+        - matchExpressions:
+            - key: t-head.cn/ppu_name
+              operator: Exists
 
 # When true, this component ignores the umbrella chart's stack-level
 # global.nodeSelector / global.nodeAffinity placement values entirely.
+# Keep a boolean; with --set use --set-string ignoreGlobalNodePlacement=true.
 ignoreGlobalNodePlacement: false
 
 # Runtime libraries: libhgml.so / libuki.so (T-Head SAIL SDK/driver, x86-64)
