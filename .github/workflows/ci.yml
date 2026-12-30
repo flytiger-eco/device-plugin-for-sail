@@ -88,3 +88,11 @@ jobs:
             exit 1
           fi
           helm template t "$chart" | grep -q 'kind: ConfigMap'
+          helm template t "$chart" | grep -q 'key: t-head.cn/ppu.schedule'
+          helm template t "$chart" | grep -q 'key: t-head.cn/ppu_name'
+          helm template t "$chart" --set global.nodeSelector.stack-tier=ai | grep -q 'stack-tier: ai'
+          if helm template t "$chart" --set ignoreGlobalNodePlacement=true --set global.nodeSelector.stack-tier=ai | grep -q 'stack-tier: ai'; then
+            echo "ignoreGlobalNodePlacement=true must ignore stack globals" >&2
+            exit 1
+          fi
+          helm template t "$chart" --set-string ignoreGlobalNodePlacement=false --set global.nodeSelector.stack-tier=ai | grep -q 'stack-tier: ai'

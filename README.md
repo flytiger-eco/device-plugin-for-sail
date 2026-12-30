@@ -106,6 +106,12 @@ libraries. Other useful values:
   when another release or the production plugin already owns it (the plugin still
   reads it).
 
+**Stack-level placement**: the chart defaults to the required SAIL node affinity
+so standalone installs stay on SAIL nodes. An umbrella chart (e.g.
+sail-infra-stack) can add `global.nodeSelector` / `global.nodeAffinity.matchExpressions`,
+which are merged (AND-ed into every affinity term) with local values winning;
+`ignoreGlobalNodePlacement=true` opts the component out of the globals.
+
 The chart uses fixed resource names (DaemonSet, ServiceAccount, ClusterRole), so
 install **one Helm release per cluster**. To run a canary alongside a Helm-managed
 production plugin, deploy the standalone DaemonSet manifest with `RESOURCE_SUFFIX`
