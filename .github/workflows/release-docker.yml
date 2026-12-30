@@ -302,6 +302,16 @@ jobs:
             echo "plan=build" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$status" = "rev" ]; then
+            # The tag was published from a different commit. The published
+            # image is immutable content; reuse it as-is and continue with the
+            # chart and GitHub Release publication instead of failing the
+            # whole release. Only overwrite=true replaces it.
+            echo "::notice::tag ${TAG} already exists from a different commit; reusing the published image as-is (chart and release publication continue)."
+            echo "plan=reuse" >> "$GITHUB_OUTPUT"
+            echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "::error::tag ${TAG} already exists (${status}); published tags are immutable. Re-run with overwrite=true only if you intend to replace it." >&2
           exit 1
 
