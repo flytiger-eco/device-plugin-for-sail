@@ -12,9 +12,9 @@ spec:
       labels:
         name: device-plugin-for-sail
     spec:
-      {{- with .Values.nodeSelector }}
+      {{- with include "device-plugin-for-sail.stackNodeSelector" . }}
       nodeSelector:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       affinity:
         nodeAffinity:
@@ -25,9 +25,15 @@ spec:
                     operator: In
                     values:
                       - "true"
+                  {{- with include "device-plugin-for-sail.stackNodeAffinityExprs" . }}
+                    {{- . | nindent 18 }}
+                  {{- end }}
               - matchExpressions:
                   - key: t-head.cn/ppu_name
                     operator: Exists
+                  {{- with include "device-plugin-for-sail.stackNodeAffinityExprs" . }}
+                    {{- . | nindent 18 }}
+                  {{- end }}
       priorityClassName: "system-node-critical"
       # No hostNetwork/hostPID/hostIPC: the plugin talks to the kubelet over a
       # unix socket and to the API server over the pod network using its

@@ -53,3 +53,31 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "device-plugin-for-sail.imagePrefix" -}}
 {{- .Values.global.imagePrefix }}
 {{- end }}
+
+{{/*
+Stack-level node placement contract.
+
+An umbrella chart may set global.nodeSelector (map) and
+global.nodeAffinity.matchExpressions (list); Helm propagates them to every
+subchart as .Values.global. Final placement = builtin ∧ global ∧ local:
+component-builtin constraints stay intact, globals merge in, and local values
+win key conflicts. ignoreGlobalNodePlacement=true opts the component out of
+the globals entirely.
+*/}}
+
+{{- define "device-plugin-for-sail.stackNodeSelector" -}}
+{{- $local := .Values.nodeSelector | default dict -}}
+{{- $global := dict -}}
+{{- if and (not .Values.ignoreGlobalNodePlacement) .Values.global -}}
+{{- $global = .Values.global.nodeSelector | default dict -}}
+{{- end -}}
+{{- $merged := mergeOverwrite (deepCopy $global) $local -}}
+{{- if $merged }}{{ toYaml $merged }}{{ end -}}
+{{- end -}}
+
+{{- define "device-plugin-for-sail.stackNodeAffinityExprs" -}}
+{{- if and (not .Values.ignoreGlobalNodePlacement) .Values.global .Values.global.nodeAffinity -}}
+{{- $exprs := .Values.global.nodeAffinity.matchExpressions | default list -}}
+{{- if $exprs }}{{ toYaml $exprs }}{{ end -}}
+{{- end -}}
+{{- end -}}

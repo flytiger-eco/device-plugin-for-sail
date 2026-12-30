@@ -29,6 +29,10 @@ resourceSuffix: ""
 #     kubernetes.io/hostname: node-1
 nodeSelector: {}
 
+# When true, this component ignores the umbrella chart's stack-level
+# global.nodeSelector / global.nodeAffinity placement values entirely.
+ignoreGlobalNodePlacement: false
+
 # Runtime libraries: libhgml.so / libuki.so (T-Head SAIL SDK/driver, x86-64)
 # are proprietary and NOT bundled in the image. Point hostPath at the node's
 # SDK library directory (e.g. /usr/local/SAIL_SDK/targets/x86_64-linux/lib) to
