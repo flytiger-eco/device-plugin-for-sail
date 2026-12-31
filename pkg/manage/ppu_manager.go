@@ -33,8 +33,8 @@ type PPUDevicePlugin struct {
 	// at registration so GetPreferredAllocation performs scheduler-less local
 	// topology-aware allocation (see preferred_allocation.go).
 	EnablePreferredTopology bool
-	// Topology is the device NUMA snapshot captured during Init, read-only for
-	// GetPreferredAllocation.
+	// Topology maps advertised device UUIDs to NUMA nodes, read-only for
+	// BuildDevices and GetPreferredAllocation.
 	Topology DeviceTopology
 	// Optional partition-table clique selection: Partitions maps card count ->
 	// partition list for this model; UUIDToIndex/IndexToUUID convert between
@@ -65,10 +65,16 @@ func (t *PPUDevicePlugin) BuildDevices(unhealthyDevices []dpftypes.DeviceID) ([]
 		if unhealthySet[dpftypes.DeviceID(deviceUUID)] {
 			health = pluginapi.Unhealthy
 		}
-		ppuDevices = append(ppuDevices, &pluginapi.Device{
+		device := &pluginapi.Device{
 			ID:     deviceUUID,
 			Health: health,
-		})
+		}
+		if numaNode := t.Topology.numaOf(deviceUUID); numaNode >= 0 {
+			device.Topology = &pluginapi.TopologyInfo{
+				Nodes: []*pluginapi.NUMANode{{ID: int64(numaNode)}},
+			}
+		}
+		ppuDevices = append(ppuDevices, device)
 	}
 	return ppuDevices, nil
 }

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	dpftypes "github.com/flytiger-eco/device-plugin-for-sail/pkg/framework/types"
 	"github.com/flytiger-eco/device-plugin-for-sail/pkg/imex"
 	"github.com/flytiger-eco/device-plugin-for-sail/pkg/types"
 	"github.com/go-logr/logr"
@@ -31,6 +32,44 @@ func (p *mutableChannelProvider) set(channels imex.Channels) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.channels = channels
+}
+
+func TestPPUDevicePluginBuildDevicesTopology(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		plugin := &PPUDevicePlugin{
+			EnablePreferredTopology: enabled,
+			PPUDeviceMap: map[string]*types.PPUDeviceInfo{
+				"ppu-0": {}, "mig-1": {}, "ppu-unknown": {}, "ppu-missing": {},
+			},
+			Topology: DeviceTopology{"ppu-0": 0, "mig-1": 3, "ppu-unknown": -1},
+		}
+		devices, err := plugin.BuildDevices([]dpftypes.DeviceID{"mig-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(devices) != len(plugin.PPUDeviceMap) {
+			t.Fatalf("got %d devices, want %d", len(devices), len(plugin.PPUDeviceMap))
+		}
+		for _, device := range devices {
+			wantHealth := pluginapi.Healthy
+			if device.ID == "mig-1" {
+				wantHealth = pluginapi.Unhealthy
+			}
+			if device.Health != wantHealth {
+				t.Errorf("%s health = %s, want %s", device.ID, device.Health, wantHealth)
+			}
+			wantNUMA, known := plugin.Topology[device.ID]
+			if !known || wantNUMA < 0 {
+				if device.Topology != nil {
+					t.Errorf("%s topology = %v, want nil", device.ID, device.Topology)
+				}
+				continue
+			}
+			if device.Topology == nil || len(device.Topology.Nodes) != 1 || device.Topology.Nodes[0].ID != int64(wantNUMA) {
+				t.Errorf("%s topology = %v, want NUMA node %d", device.ID, device.Topology, wantNUMA)
+			}
+		}
+	}
 }
 
 func TestPPUDevicePluginAllocateUsesCurrentImexChannels(t *testing.T) {

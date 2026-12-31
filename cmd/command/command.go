@@ -231,6 +231,7 @@ func generateCDISpecs(ppuDeviceInfos map[string][]*types.PPUDeviceInfo, imexChan
 // returns the registered plugin names.
 func registerPlugins(manager *framework.Manager, ppuDeviceInfos map[string][]*types.PPUDeviceInfo, imexChannels imex.Channels, imexChannelProvider imex.ChannelProvider, partitionTable manage.PartitionTable, ppuModel string) ([]string, error) {
 	pluginNames := []string{}
+	physicalTopology := utils.BuildDeviceNumaTopology()
 	for resourceType, ppuDeviceInfo := range ppuDeviceInfos {
 		resourceName := strings.TrimSpace(resourceType)
 		if resourceType != types.PPUDeviceType {
@@ -244,10 +245,9 @@ func registerPlugins(manager *framework.Manager, ppuDeviceInfos map[string][]*ty
 			ppuDeviceMap[deviceInfo.DeviceUUID] = deviceInfo
 		}
 
-		// NUMA snapshot collected from proc/sysfs (UUID -> NUMA node). hgml
-		// exposes no GetNumaNodeId; -1 marks unknown and degrades selection to a
-		// deterministic order.
-		topo := manage.DeviceTopology(utils.BuildDeviceNumaTopology())
+		// Map the physical NUMA snapshot to advertised UUIDs, including MIG
+		// instances that share their parent PPU's NUMA node.
+		topo := advertisedDeviceTopology(ppuDeviceInfo, physicalTopology)
 		log.Infof("[PreferredTopo] resource=%s enabled=%v topology=%v",
 			resourceName, enablePreferredTopology, topo)
 
@@ -299,6 +299,17 @@ func registerPlugins(manager *framework.Manager, ppuDeviceInfos map[string][]*ty
 		pluginNames = append(pluginNames, string(pluginName))
 	}
 	return pluginNames, nil
+}
+
+// advertisedDeviceTopology maps whole-card and MIG UUIDs to their physical PPU's NUMA node.
+func advertisedDeviceTopology(devices []*types.PPUDeviceInfo, physicalTopology map[string]int) manage.DeviceTopology {
+	topology := make(manage.DeviceTopology, len(devices))
+	for _, device := range devices {
+		if numaNode, ok := physicalTopology[device.PPUDeviceUUID]; ok {
+			topology[device.DeviceUUID] = numaNode
+		}
+	}
+	return topology
 }
 
 // Startup IMEX label detection budget. It must stay below the liveness probe
